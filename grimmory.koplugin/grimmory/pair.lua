@@ -57,7 +57,7 @@ local function start(dialog, base)
             redirectUri = base .. "/pair/oauth2-callback",
         })
         if not tokens or not Session.install(base, tokens) then
-            return finish("Sign-in failed. Check Pocket ID and the callback URL, then retry.")
+            return finish("Sign-in failed. Check OIDC and the callback URL, then retry.")
         end
         local settings = api.settings
         settings.data.base_uri, settings.data.paired = base, true

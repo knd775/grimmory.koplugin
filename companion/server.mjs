@@ -12,21 +12,38 @@ function origin(value) {
   return url.origin;
 }
 
-export function companion(env, now = Date.now) {
-  const books = origin(env.BOOKS_ORIGIN);
-  const issuer = origin(env.POCKET_ID_ORIGIN);
-  let client = env.OIDC_CLIENT_ID, scope = env.OIDC_SCOPE;
-  async function discover() {
-    if (client) return true;
-    const response = await fetch(env.GRIMMORY_INTERNAL + '/api/v1/public-settings',
-      {redirect:'error', signal:AbortSignal.timeout(4000)});
-    if (!response.ok) return false;
-    const {oidcEnabled, oidcProviderDetails:p} = await response.json();
-    if (!oidcEnabled || !p?.clientId || p.issuerUri?.replace(/\/$/, '') !== issuer) return false;
-    scope ||= p.scopes?.trim();
-    client = p.clientId;
-    return true;
+function httpsUrl(value) {
+  const url = new URL(value);
+  if (url.protocol !== 'https:' || url.username || url.password || url.hash) throw Error('Expected HTTPS URL');
+  return url;
+}
+
+export async function discover(env, request = fetch) {
+  async function read(url) {
+    const response = await request(url, {redirect:'error', signal:AbortSignal.timeout(4000)});
+    if (!response.ok) throw Error('Discovery failed');
+    return response.json();
   }
+  const pinned = env.OIDC_ISSUER || env.POCKET_ID_ORIGIN;
+  let issuer = pinned, client = env.OIDC_CLIENT_ID, scope = env.OIDC_SCOPE;
+  if (!client || !issuer) {
+    const {oidcEnabled, oidcProviderDetails:p} = await read(env.GRIMMORY_INTERNAL + '/api/v1/public-settings');
+    if (!oidcEnabled || !p?.clientId || !p.issuerUri) throw Error('Enable OIDC in Grimmory');
+    if (pinned && pinned.replace(/\/$/, '') !== p.issuerUri.replace(/\/$/, '')) throw Error('Unexpected issuer');
+    issuer = p.issuerUri;
+    client ||= p.clientId;
+    scope ||= p.scopes?.trim();
+  }
+  if (httpsUrl(issuer).search) throw Error('Invalid issuer');
+  const doc = await read(issuer.replace(/\/+$/, '') + '/.well-known/openid-configuration');
+  if (doc.issuer !== issuer) throw Error('Issuer mismatch');
+  return {client, scope:scope || 'openid profile email groups offline_access',
+    endpoint:httpsUrl(doc.authorization_endpoint).href};
+}
+
+export function companion(env, now = Date.now, request = fetch) {
+  const books = origin(env.BOOKS_ORIGIN);
+  let provider;
   const sessions = new Map();
   const sweep = () => {
     for (const [id, session] of sessions) if (session.until <= now()) sessions.delete(id);
@@ -63,11 +80,13 @@ export function companion(env, now = Date.now) {
         const {state, nonce, challenge, secret} = JSON.parse(body);
         if (route === 'POST /pair/start') {
           if (![state, nonce, challenge].every(valid)) return json(400,{});
-          if (!await discover().catch(() => false)) return json(503,{});
+          provider ||= discover(env, request).catch(() => { provider = undefined; });
+          const config = await provider;
+          if (!config) return json(503,{});
           if (sessions.size >= 128) return json(429,{});
           if ([...sessions.values()].some(s => s.state === state)) return json(409,{});
           const id = token(), pin = String(randomInt(100000,1000000)), key = token();
-          sessions.set(id,{state, nonce, challenge, pin, key, tries:0, until:now()+lifetime});
+          sessions.set(id,{config,state, nonce, challenge, pin, key, tries:0, until:now()+lifetime});
           return json(201,{id,pin,secret:key});
         }
         if (!valid(secret)) return json(400,{});
@@ -85,7 +104,7 @@ export function companion(env, now = Date.now) {
         return page(200,'Connect your KOReader',`<p>Only continue if you started this on your own reader. It will have access to your Grimmory account.</p>
           <form method="post" action="/pair/approve"><input type="hidden" name="id" value="${id}">
           <label>Six digits shown on your reader<input required name="pin" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off"></label>
-          <button>Continue with Pocket ID</button></form>`);
+          <button>Continue to sign in</button></form>`);
       }
       if (route === 'POST /pair/approve') {
         if (req.headers.origin !== books) return json(403,{});
@@ -96,9 +115,11 @@ export function companion(env, now = Date.now) {
           return page(403,'Incorrect code','Scan again and enter the code displayed on your reader.');
         }
         s.browser = token();
-        const params = new URLSearchParams({client_id:client,response_type:'code',scope:scope || 'openid profile email groups offline_access',
-          redirect_uri:books+'/pair/oauth2-callback',state:s.state,nonce:s.nonce,code_challenge:s.challenge,code_challenge_method:'S256'});
-        return res.writeHead(303,{Location:issuer+'/authorize?'+params,
+        const target = new URL(s.config.endpoint);
+        const params = {client_id:s.config.client,response_type:'code',scope:s.config.scope,
+          redirect_uri:books+'/pair/oauth2-callback',state:s.state,nonce:s.nonce,code_challenge:s.challenge,code_challenge_method:'S256'};
+        for (const [key,value] of Object.entries(params)) target.searchParams.set(key,value);
+        return res.writeHead(303,{Location:target.href,
           'Set-Cookie':'__Host-pair='+s.browser+'; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=240'}).end();
       }
       if (route === 'GET /pair/oauth2-callback') {

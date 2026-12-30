@@ -49,7 +49,27 @@ function GrimmoryMenu:getAboutMenu()
             keep_menu_open = true,
             separator = true,
         },
+        {
+            text_func = function()
+                if self.updater:isPendingRestart() then
+                    return _("Update Pending Restart")
+                end
 
+                if self.updater:isUpdateAvailable() then
+                    local latest_version = self.updater:getLatestReleaseVersion()
+                    return T(_("Update to %1"), latest_version)
+                end
+
+                return _("Check for Updates")
+            end,
+            callback = function()
+                if self.updater:isPendingRestart() then
+                    UIManager:askForRestart(_("Grimmory plugin update will apply on next Restart."))
+                else
+                    self.dialog_manager:showPluginUpdateCheck()
+                end
+            end,
+        },
     }
 end
 

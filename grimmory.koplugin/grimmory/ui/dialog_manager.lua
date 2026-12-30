@@ -305,8 +305,9 @@ function DialogManager:showPluginUpdateCheck(skip_version_check)
     if not skip_version_check then
         -- Refresh the latest version on open.
         local close_message = self:toast(_("Checking for Updates"), 0)
-        self.updater:fetchLatestVersion()
+        local ok = self.updater:fetchLatestVersion()
         pcall(close_message)
+        if not ok then return self:toast(_("Could not check GitHub releases.")) end
     end
 
     local dialog
@@ -338,9 +339,8 @@ function DialogManager:showPluginUpdateCheck(skip_version_check)
                 {
                     text = _("Check for Updates"),
                     callback = function()
-                        self.updater:fetchLatestVersion()
                         UIManager:close(dialog)
-                        self:showPluginUpdateCheck(true)
+                        self:showPluginUpdateCheck()
                     end,
                 },
             },

@@ -13,6 +13,7 @@ local GrimmoryLogger = require("grimmory/logger")
 local logger = GrimmoryLogger:new()
 
 local function verifyDigest(path, digest)
+    if type(digest) ~= "string" then return false end
     local digest_type, expected_digest_hex = digest:match("(%w+):(%x+)")
 
     if digest_type ~= "sha256" then
@@ -55,58 +56,7 @@ local function findPluginInArchive(reader)
     return ""
 end
 
----@param version string
----@return number major
----@return number minor
----@return number patch
----@return string | nil prerelease
----@return string | nil build
-local function parseVersion(version)
-    local major, minor, patch, labels = tostring(version):match("v?(%d+)%.(%d+)%.(%d+)(.*)")
-
-    local prerelease = nil
-    local build = nil
-
-    if labels then
-        local build_indicator_index = labels:find("+") or (#labels + 1)
-
-        if labels:sub(1, 1) == "-" then
-            prerelease = labels:sub(2, build_indicator_index - 1)
-            labels = labels:sub(build_indicator_index)
-        end
-
-        if labels:sub(1, 1) == "+" then
-            build = labels:sub(2)
-        end
-    end
-
-    return tonumber(major) or 0, tonumber(minor) or 0, tonumber(patch) or 0, prerelease, build
-end
-
----@param version_a string
----@param version_b string
-local function isVersionLater(version_a, version_b)
-    local major_a, minor_a, patch_a, prerelease_a = parseVersion(version_a)
-    local major_b, minor_b, patch_b, prerelease_b = parseVersion(version_b)
-
-    if major_b > major_a then
-        return true
-    end
-
-    if minor_b > minor_a then
-        return true
-    end
-
-    if patch_b > patch_a then
-        return true
-    end
-
-    if prerelease_b ~= prerelease_a then
-        return true
-    end
-
-    return false
-end
+local Releases = require("grimmory/ota/releases")
 
 ---@class GrimmorySelfUpdater
 ---@field settings GrimmorySettings
@@ -117,7 +67,7 @@ end
 ---@field is_pending_restart boolean
 local GrimmorySelfUpdater = {
     plugin_path = PluginMetadata.getPluginPath(),
-    release_asset_name = "%a+.koplugin.zip",
+    release_asset_name = "^grimmory%.koplugin%.zip$",
     release_cache_path = DataStorage:getDataDir() .. "/cache/grimmory"
 }
 
@@ -136,7 +86,7 @@ function GrimmorySelfUpdater:isUpdateAvailable()
     local current_version = "v" .. PluginMetadata.getVersion()
     local latest_version = self.latest_known_version or current_version
 
-    return isVersionLater(current_version, latest_version)
+    return Releases.newer(latest_version, current_version)
 end
 
 function GrimmorySelfUpdater:getLatestReleaseVersion()
@@ -160,6 +110,7 @@ function GrimmorySelfUpdater:fetchLatestVersion()
     end
 
     self.latest_known_version = version
+    return true
 end
 
 function GrimmorySelfUpdater:downloadLatestRelease(progress_callback)
@@ -226,6 +177,10 @@ function GrimmorySelfUpdater:extractPlugin(source_path, target_path)
     end
 
     local plugin_root = findPluginInArchive(reader)
+    if plugin_root ~= "grimmory.koplugin/" then
+        reader:close()
+        return false, g("Unexpected plugin archive layout.")
+    end
 
     for entry in reader:iterate() do
         if entry.mode == "file" and entry.path:sub(0, #plugin_root) == plugin_root then
@@ -241,11 +196,13 @@ function GrimmorySelfUpdater:extractPlugin(source_path, target_path)
             local ok = reader:extractToPath(entry.path, extract_path)
 
             if not ok then
+                reader:close()
                 return false, T(g("Failed to extract file: %1"), entry.path)
             end
 
         end
     end
+    reader:close()
     return true, nil
 end
 

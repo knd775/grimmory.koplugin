@@ -3,11 +3,17 @@ name: Code Quality
 on: [ push, pull_request ]
 
 jobs:
+  companion:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+      - run: docker run --rm --network none -v "$PWD/companion:/check:ro" node:24-alpine node --test /check/test.mjs
+
   busted:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
 
       - name: Busted
         uses: lunarmodules/busted@v2.2.0
@@ -16,7 +22,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
 
       - name: Luacheck
         uses: lunarmodules/luacheck@v1.2.0

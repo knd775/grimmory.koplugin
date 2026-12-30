@@ -1,12 +1,9 @@
-local http = require("socket.http")
+local Releases = require("grimmory/ota/releases")
 local https = require("ssl.https")
 local json = require("json")
 local ltn12 = require("ltn12")
 
 local PluginMetadata = require("grimmory/plugin_metadata")
-local GrimmoryLogger = require("grimmory/logger")
-
-local logger = GrimmoryLogger:new()
 
 
 ---@class GithubAPI
@@ -26,91 +23,45 @@ function GithubAPI:getUserAgent()
     return "grimmory.koplugin/" .. PluginMetadata.getVersion() .. " (" .. PluginMetadata.getRepository() .. ")"
 end
 
-function GithubAPI:request(method, uri, data, sink)
-    local client
-    if uri:match("^http:") then
-        client = http
-    elseif uri:match("^https:") then
-        client = https
-    else
-        return false, 0, "unknown url scheme"
-    end
-
-    local headers = {
-        ["User-Agent"] = self:getUserAgent(),
-        ["Accept"] = "application/vnd.github+json",
-    }
-
-    local source = nil
-
-    if data then
-        local body = json.encode(data)
-
-        headers["Content-Type"] = "application/json"
-        headers["Content-Length"] = string.len(body)
-
-        source = ltn12.source.string(body)
-    end
-
-    local response_table = {}
-    if sink == nil then
-        sink = ltn12.sink.table(response_table)
-    end
-    local _, code, _ = client.request({
-        url = uri,
-        method = method,
-        headers = headers,
-        source = source,
-        sink = sink,
-    })
-
-    local response_text = table.concat(response_table)
-    local response = response_text
-
-    if response_text ~= "" then
-        local success, decodedResponse = pcall(json.decode, response_text)
-        if success then
-            response = decodedResponse
-        else
-            logger:warn("Failed to parse JSON:", response_text)
-        end
-    end
-
-    if type(code) ~= "number" then
-        logger:err("Non-numeric response code received:", tostring(code))
-        return false, 0, "Connection error: " .. tostring(code)
-    end
-
-    if code >= 400 then
-        logger:dbg("Grimmory Connector Request Error", method, uri, code, response)
-        if type(response) == "table" then
-            if response.message then
-                response = response.message
-            elseif response.error then
-                response = response.error
+function GithubAPI:request(method, uri, _, sink)
+    -- LuaSec does not follow GitHub's asset redirects. Never write the redirect body to the ZIP.
+    for _attempt = 1, 4 do
+        if not uri:match("^https://") then return false, 0, "Expected an HTTPS URL" end
+        local chunks = {}
+        local _, code, headers = https.request({
+            url = uri,
+            method = method,
+            redirect = false,
+            headers = {
+                ["User-Agent"] = self:getUserAgent(),
+                Accept = sink and "application/octet-stream" or "application/vnd.github+json",
+            },
+            sink = ltn12.sink.table(chunks),
+        })
+        if code == 200 then
+            local body = table.concat(chunks)
+            if sink then
+                sink(body)
+                sink(nil)
+                return true, code
             end
+            local ok, response = pcall(json.decode, body)
+            if ok and type(response) == "table" then return true, code, response end
+            return false, code, "Invalid GitHub response"
         end
-
-        return false, code, response
+        if not (headers and headers.location and (code == 301 or code == 302 or code == 307 or code == 308)) then
+            return false, code, "GitHub request failed: " .. tostring(code)
+        end
+        uri = headers.location
     end
-
-    return true, code, response
+    return false, 0, "Too many redirects"
 end
 
----@param repository string
----@return boolean
----@return string | nil
 function GithubAPI:getLatestReleaseVersion(repository)
-    local ok, _, response = self:request(
-        "GET",
-        self.base_uri .. "/repos/" .. repository .. "/releases/latest"
-    )
-
-    if not ok or not response or type(response) == "string" then
-        return false, nil
-    end
-
-    return true, response.tag_name
+    local ok, _, list = self:request("GET", self.base_uri .. "/repos/" .. repository .. "/releases?per_page=100")
+    if not ok then return false end
+    local version = Releases.latest(list, PluginMetadata.getVersion())
+    return version ~= nil, version
 end
 
 ---@param repository string
@@ -205,6 +156,7 @@ function GithubAPI:downloadReleaseArchive(repository, version, name_filter, down
     local download_ok, code, message = self:request("GET", asset.browser_download_url, nil, sink)
 
     if not download_ok then
+        download_file:close()
         os.remove(download_path)
 
         if not message then

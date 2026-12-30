@@ -1,4 +1,4 @@
-**QR pairing fork** — See [installation and limitations](PAIRING.md). The upstream update menu is disabled in this build.
+**QR pairing fork** — See [installation and limitations](PAIRING.md). The built-in updater follows this fork.
 
 # grimmory.koplugin
 
@@ -22,7 +22,7 @@ The Grimmory plugin is under "Tools" (🛠️) for configuration.
 
 ## Updating
 
-Replace the plugin folder with the [fork release][latest-plugin] and restart KOReader.
+Use **Tools → Grimmory → About Grimmory Sync → Check for Updates** and restart KOReader. If that menu is missing, install the [rebuilt prerelease][latest-plugin] manually once.
 
 ## License
 
