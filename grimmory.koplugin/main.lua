@@ -260,27 +260,21 @@ function Grimmory:onCloseDocument()
 end
 
 function Grimmory:onAnnotationsModified(annotation_info)
-    logger:dbg("Annotations modified", annotation_info)
-
-    local annotation = annotation_info[1]
-
-    local is_modified = false
-    if annotation_info.index_modified == nil then
+    local index = annotation_info.index_modified
+    local removed = index and index < 0
+    if index == nil then
         self.reading_recorder:onAnnotationUpdated()
-        is_modified = true
-    elseif annotation_info.index_modified < 0 then
+    elseif removed then
         self.reading_recorder:onAnnotationRemoved()
-        is_modified = true
     else
         self.reading_recorder:onAnnotationAdded()
     end
 
-    if is_modified and self.ui ~= nil and self.ui.document ~= nil and self.ui.document.file ~= nil then
-        if annotation.grimmory_id ~= nil then
-            self.doc_metadata:appendModifiedGrimmoryAnnotation(
-                self.ui.document.file,
-                annotation.grimmory_id
-            )
+    local a = annotation_info[1]
+    local path = self.ui and self.ui.document and self.ui.document.file
+    if a and path and path:lower():match("%.epub$") and (a.grimmory_id or (a.pos0 and a.pos1)) then
+        if not self.doc_metadata:markAnnotationChange(path, a, removed) then
+            self.dialog_manager:toast(_("Could not save local annotation changes."))
         end
     end
 end
@@ -479,6 +473,7 @@ function Grimmory:onGrimmorySync(verbose, book_path, refresh_book)
         local book_download_count = 0
         local book_refresh_count = 0
         local book_error_count = 0
+        local annotation_errors = {}
 
         local update_progress_step = function(progress_step)
             if progress_step <= last_progress_step then
@@ -562,6 +557,9 @@ function Grimmory:onGrimmorySync(verbose, book_path, refresh_book)
                         ReadCollection:_read()
                     end
 
+                elseif progress.state == "annotation-error" then
+                    local name = progress.book_path:match("[^/]+$") or progress.book_path
+                    table.insert(annotation_errors, name .. ": " .. progress.message)
                 elseif progress.state == "book-error" then
                     book_error_count = book_error_count + 1
                 elseif progress.state == "book-pull-metadata" then
@@ -620,7 +618,10 @@ function Grimmory:onGrimmorySync(verbose, book_path, refresh_book)
 
         self:refreshUI()
 
-        if verbose then
+        if #annotation_errors > 0 then
+            self.dialog_manager:toast(_("Annotations pending. Retry sync.") .. "\n"
+                .. table.concat(annotation_errors, "\n", 1, math.min(#annotation_errors, 3)), 8)
+        elseif verbose then
             local message = {
                 _("Completed Grimmory sync")
             }

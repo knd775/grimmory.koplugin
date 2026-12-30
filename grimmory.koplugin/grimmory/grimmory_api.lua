@@ -284,6 +284,12 @@ function GrimmoryAPI:rawRequest(method, uri, data, headers, sink)
     })
 
     local response_text = table.concat(response_table)
+    -- Lua decoders can map both {} and [] to an empty table. Only the latter
+    -- is a valid empty annotation list and may authorize local removal.
+    if code == 200 and uri:find("/api/v1/annotations/book/", 1, true)
+        and not response_text:match("^%s*%[") then
+        return false, code, "Expected an annotation array"
+    end
     local response = response_text
 
     if response_text ~= "" then
@@ -766,12 +772,12 @@ end
 ---@return boolean ok
 ---@return GrimmoryAnnotation[] annotations
 function GrimmoryAPI:getAnnotations(book_id)
-    local ok, _, body = self:request(
+    local ok, status, body = self:request(
         "GET",
         "/api/v1/annotations/book/" .. tostring(book_id)
     )
 
-    if not ok or not body or type(body) == "string" then
+    if not ok or status ~= 200 or type(body) ~= "table" then
         logger:err("Unable to read annotations for book:", book_id, "-", body)
         return false, {}
     end
@@ -779,6 +785,11 @@ function GrimmoryAPI:getAnnotations(book_id)
     local annotations = {}
 
     for _, raw_annotation in ipairs(body) do
+        if type(raw_annotation) ~= "table" or not tonumber(raw_annotation.id)
+            or tonumber(raw_annotation.bookId) ~= tonumber(book_id)
+            or type(raw_annotation.cfi) ~= "string" or raw_annotation.cfi == "" then
+            return false, {}
+        end
         ---@type GrimmoryAnnotation
         local annotation = {
             id = from_json_number(raw_annotation.id) or 0,
@@ -825,14 +836,14 @@ function GrimmoryAPI:createAnnotation(
         note = note,
     }
 
-    local ok, _, body = self:request(
+    local ok, status, body = self:request(
         "POST",
         "/api/v1/annotations",
         request
     )
 
-    if not ok then
-        logger:err("Unable to push annotation", body)
+    if not ok or (status ~= 200 and status ~= 201) or type(body) ~= "table" or not body.id then
+        logger:err("Unable to push annotation", status)
         return false, nil
     end
 
@@ -848,7 +859,7 @@ function GrimmoryAPI:deleteAnnotation(
         "/api/v1/annotations/" .. annotation_id
     )
 
-    if not ok and code ~= 404 then
+    if code ~= 404 and (not ok or (code ~= 200 and code ~= 204)) then
         logger:err("Unable to delete annotation", body)
         return false
     end
@@ -873,14 +884,14 @@ function GrimmoryAPI:updateAnnotation(
         note = note,
     }
 
-    local ok, _, body = self:request(
+    local ok, status, body = self:request(
         "PUT",
         "/api/v1/annotations/" .. annotation_id,
         request
     )
 
-    if not ok then
-        logger:err("Unable to update annotation", body)
+    if not ok or status ~= 200 or type(body) ~= "table" or tonumber(body.id) ~= tonumber(annotation_id) then
+        logger:err("Unable to update annotation", status)
         return false
     end
 

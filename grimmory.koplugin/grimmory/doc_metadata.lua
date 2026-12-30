@@ -238,58 +238,69 @@ function DocMetadata:setAnnotations(path, annotations)
     settings:flush()
 end
 
----@param book_path string
----@return integer[]
-function DocMetadata:getModifiedGrimmoryAnnotations(path)
+-- Persist the edit and its intent together. Missing IDs from pre-upgrade sidecars
+-- are not proof of deletion. Only KOReader's explicit removal event is.
+function DocMetadata:markAnnotationChange(path, annotation, removed)
     local settings = self:getDocSettings(path)
-
-    return settings:readSetting("modified_grimmory_annotations") or {}
+    if self.ui and self.ui.annotation and self.ui.annotation.annotations then
+        settings:saveSetting("annotations", self.ui.annotation.annotations)
+    end
+    local id = annotation.grimmory_id
+    if id then
+        local dirty = settings:readSetting("modified_grimmory_annotations") or {}
+        local deleted = settings:readSetting("grimmory_deletions") or {}
+        local found = false
+        for _, v in ipairs(dirty) do if v == id then found = true end end
+        if not found then dirty[#dirty + 1] = id end
+        deleted[tostring(id)] = removed and {previous = annotation.grimmory_base} or nil
+        settings:saveSetting("modified_grimmory_annotations", dirty)
+        settings:saveSetting("grimmory_deletions", deleted)
+    end
+    settings:saveSetting("grimmory_pending", true)
+    settings:saveSetting("grimmory_revision", (settings:readSetting("grimmory_revision") or 0) + 1)
+    return settings:flush()
 end
 
----@param book_path string
----@param grimmory_id integer
-function DocMetadata:removeModifiedGrimmoryAnnotation(path, grimmory_id)
+function DocMetadata:hasPendingAnnotations(path)
+    if not DocSettings:hasSidecarFile(path) then return false end
     local settings = self:getDocSettings(path)
-    local existing_grimmory_ids = settings:readSetting("modified_grimmory_annotations") or {}
-
-    local new_grimmory_ids = {}
-    for _, v in ipairs(existing_grimmory_ids) do
-        if v ~= grimmory_id then
-            table.insert(new_grimmory_ids, v)
-        end
+    if settings:readSetting("grimmory_pending") then return true end
+    if next(settings:readSetting("modified_grimmory_annotations") or {}) then return true end
+    for _, a in ipairs(settings:readSetting("annotations") or {}) do
+        if a.pos0 and a.pos1 and not a.grimmory_id then return true end
     end
-
-    if #new_grimmory_ids == #existing_grimmory_ids then
-        -- No change, skip save
-        return
-    end
-
-    if #new_grimmory_ids == 0 then
-        settings:delSetting("modified_grimmory_annotations")
-    else
-        settings:saveSetting("modified_grimmory_annotations", new_grimmory_ids)
-    end
-
-    settings:flush()
+    return false
 end
 
----@param book_path string
----@param grimmory_id integer
-function DocMetadata:appendModifiedGrimmoryAnnotation(path, grimmory_id)
+function DocMetadata:annotationChanges(path)
     local settings = self:getDocSettings(path)
-    local grimmory_ids = settings:readSetting("modified_grimmory_annotations") or {}
-
-    for _, v in ipairs(grimmory_ids) do
-        if v == grimmory_id then
-            -- Already exists, skip everything else.
-            return
-        end
+    local modified = {}
+    for _, id in ipairs(settings:readSetting("modified_grimmory_annotations") or {}) do
+        modified[id] = true
     end
+    return {
+        modified = modified,
+        deleted = settings:readSetting("grimmory_deletions") or {},
+        revision = settings:readSetting("grimmory_revision") or 0,
+    }
+end
 
-    table.insert(grimmory_ids, grimmory_id)
-
-    settings:saveSetting("modified_grimmory_annotations", grimmory_ids)
-    settings:flush()
+function DocMetadata:commitAnnotations(path, rows, changes)
+    -- The worker may have forked before the user made another edit.
+    local settings = DocSettings:open(path)
+    if (settings:readSetting("grimmory_revision") or 0) ~= changes.revision then
+        return false, "local edits during sync"
+    end
+    settings:saveSetting("annotations", rows)
+    settings:saveSetting("annotations_externally_modified", true)
+    settings:delSetting("modified_grimmory_annotations")
+    settings:delSetting("grimmory_deletions")
+    settings:delSetting("grimmory_pending")
+    if not settings:flush() then return false, "sidecar write failed" end
+    if self.ui and self.ui.document and self.ui.document.file == path and self.ui.doc_settings then
+        self.ui.doc_settings.data = settings.data
+    end
+    return true
 end
 
 return DocMetadata

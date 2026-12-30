@@ -22,27 +22,6 @@ local function to_annotation_datetime(value)
     )
 end
 
----@param value string
----@return integer timestamp
-local function from_annotation_datetime(value)
-    if value == nil then
-        return nil
-    end
-
-    local year, month, day, hour, min, sec = value:match(
-        "(%d+)-(%d+)-(%d+) (%d+):(%d+):(%d+)"
-    )
-
-    return os.time({
-        year = year,
-        month = month,
-        day = day,
-        hour = hour,
-        min = min,
-        sec = sec
-    })
-end
-
 ---@param document_path string
 ---@param callback (fun(resolver: GrimmoryCFIResolver): nil)
 local function with_cfi_resolver(document_path, callback)
@@ -51,20 +30,14 @@ local function with_cfi_resolver(document_path, callback)
         DocumentRegistry:openDocument(document_path)
     )
 
-    if document then
-        local loaded = true
-        if document.loadDocument then
-            loaded = document:loadDocument(true)
-        end
-
-        if loaded then
-            local cfi_resolver = GrimmoryCFIResolver:new(document)
-
-            callback(cfi_resolver)
-        end
-
-        document:close()
-    end
+    if not document then return false end
+    local ok, converted = pcall(function()
+        if document.loadDocument and not document:loadDocument(true) then return false end
+        callback(GrimmoryCFIResolver:new(document))
+        return true
+    end)
+    document:close()
+    return ok and converted
 end
 
 local KOREADER_COLOR_MAP = {
@@ -144,127 +117,75 @@ local function is_same_xpointer(a, b)
     return normalize_xpointer(a) == normalize_xpointer(b)
 end
 
----@param book_path string
-local function merge_annotations(local_annotations, remote_annotations)
-    local remote_grimmory_ids = {}
-    for _, a in ipairs(remote_annotations) do
-        if a.grimmory_id ~= nil then
-            remote_grimmory_ids[tostring(a.grimmory_id)] = a
-        end
-    end
-
-    local local_grimmory_ids = {}
-    local new_annotations = {}
-
-    -- Filter out existing records with Grimmory IDs that do not
-    -- exist on the Grimmory side anymore.
-    for _, a in ipairs(local_annotations) do
-        if a.grimmory_id ~= nil then
-            local_grimmory_ids[tostring(a.grimmory_id)] = a
-        end
-
-        if a.grimmory_id == nil or remote_grimmory_ids[tostring(a.grimmory_id)] then
-            table.insert(new_annotations, a)
-        end
-    end
-
-    for grimmory_id, annotation in pairs(remote_grimmory_ids) do
-        if local_grimmory_ids[grimmory_id] == nil then
-            local found_annotation = false
-            for _, existing_annotation in ipairs(new_annotations) do
-                if (
-                    existing_annotation.grimmory_id == nil and
-                    existing_annotation.pos0 ~= nil and
-                    existing_annotation.pos1 ~= nil and
-                    is_same_xpointer(existing_annotation.pos0, annotation.pos0) and
-                    is_same_xpointer(existing_annotation.pos1, annotation.pos1)
-                ) then
-                    found_annotation = true
-
-                    -- Just apply, don't think too hard about it.
-                    existing_annotation.grimmory_id = annotation.grimmory_id
-                    existing_annotation.datetime = annotation.datetime
-                    existing_annotation.datetime_updated = annotation.datetime_updated
-                    existing_annotation.color = annotation.color
-                    existing_annotation.drawer = annotation.drawer
-                    existing_annotation.chapter = annotation.chapter
-                    existing_annotation.text = annotation.text
-                    existing_annotation.page = annotation.page
-                    existing_annotation.note = annotation.note
-                end
-            end
-
-            if not found_annotation then
-                -- This is a new annotation and can be added to the table
-                table.insert(new_annotations, annotation)
-            end
-        else
-            -- Apply to matching grimmory ID
-            local existing_annotation = local_grimmory_ids[grimmory_id]
-
-            existing_annotation.pos0 = annotation.pos0
-            existing_annotation.pos1 = annotation.pos1
-            existing_annotation.datetime = annotation.datetime
-            existing_annotation.datetime_updated = annotation.datetime_updated
-            existing_annotation.color = annotation.color
-            existing_annotation.drawer = annotation.drawer
-            existing_annotation.chapter = annotation.chapter
-            existing_annotation.text = annotation.text
-            existing_annotation.page = annotation.page
-            existing_annotation.note = annotation.note
-        end
-    end
-
-    -- TODO: Merge overlapping annotations
-    -- If there are annotations that overlap exactly, select the "latest"
-    -- and delete the older ones
-    -- For imperfect overlap, combine and prioritize the later ones.
-
-    return new_annotations
+local function values(row)
+    return {note = row.note, color = row.color, style = row.style}
 end
 
----@param book_path string
----@param annotations GrimmoryAnnotation[]
-function GrimmoryReadingAnnotations:applyAnnotations(book_path, grimmory_annotations)
-    local remote_annotations = {}
+local function local_values(row)
+    return {
+        note = row.note,
+        color = KOREADER_COLOR_MAP[row.color] or DEFAULT_GRIMMORY_COLOR,
+        style = KOREADER_STYLE_MAP[row.drawer] or DEFAULT_GRIMMORY_STYLE,
+    }
+end
 
-    with_cfi_resolver(
-        book_path,
-        function (cfi_resolver)
-            for _, annotation in ipairs(grimmory_annotations) do
-                local xpointer_start, xpointer_end = cfi_resolver:cfiRangeToXPointers(
-                    annotation.cfi
-                )
+function GrimmoryReadingAnnotations:convertRemote(path, rows)
+    return with_cfi_resolver(path, function(resolver)
+        for _, a in ipairs(rows) do
+            local first, last = resolver:cfiRangeToXPointers(a.cfi)
+            assert(type(first) == "string" and first ~= "" and type(last) == "string" and last ~= "")
+            a.pos0, a.pos1 = first, last
+        end
+    end)
+end
 
-                local koreader_annotation = {
-                    grimmory_id = annotation.id,
-
-                    datetime = to_annotation_datetime(annotation.created_at),
-                    datetime_updated = to_annotation_datetime(annotation.updated_at),
-
-                    color = GRIMMORY_COLOR_MAP[annotation.color] or DEFAULT_KOREADER_COLOR,
-                    drawer = GRIMMORY_STYLE_MAP[annotation.style] or DEFAULT_KOREADER_STYLE,
-
-                    chapter = annotation.chapter,
-                    text = annotation.text,
-                    note = annotation.note,
-
-                    page = xpointer_start,
-
-                    pos0 = xpointer_start,
-                    pos1 = xpointer_end,
-                }
-
-                table.insert(remote_annotations, koreader_annotation)
+function GrimmoryReadingAnnotations:applyAnnotations(path, remote, changes)
+    if not changes and not self:convertRemote(path, remote) then return false, "conversion failed" end
+    local result, previous, unlinked = {}, {}, {}
+    for _, a in ipairs(self.doc_metadata:getAnnotations(path)) do
+        if a.grimmory_id then
+            previous[a.grimmory_id] = a
+        else
+            result[#result + 1] = a
+            if a.pos0 and a.pos1 then unlinked[#unlinked + 1] = a end
+        end
+    end
+    for _, row in ipairs(remote) do
+        local old = previous[row.id]
+        local dest = {}
+        if not old then
+            for i, a in ipairs(unlinked) do
+                if is_same_xpointer(a.pos0, row.pos0) and is_same_xpointer(a.pos1, row.pos1) then
+                    old = table.remove(unlinked, i)
+                    for j, item in ipairs(result) do
+                        if item == old then result[j] = dest; break end
+                    end
+                    break
+                end
             end
         end
-    )
-
-    local local_annotations = self.doc_metadata:getAnnotations(book_path)
-
-    local new_annotations = merge_annotations(local_annotations, remote_annotations)
-
-    self.doc_metadata:setAnnotations(book_path, new_annotations)
+        if not old or old.grimmory_id then result[#result + 1] = dest end
+        for k, v in pairs(old or {}) do dest[k] = v end
+        dest.grimmory_id = row.id
+        dest.datetime = to_annotation_datetime(row.created_at) or dest.datetime
+        dest.datetime_updated = to_annotation_datetime(row.updated_at)
+        dest.color = GRIMMORY_COLOR_MAP[(row.color or ""):upper()] or DEFAULT_KOREADER_COLOR
+        dest.drawer = GRIMMORY_STYLE_MAP[row.style] or DEFAULT_KOREADER_STYLE
+        dest.chapter, dest.text, dest.note = row.chapter, row.text, row.note ~= "" and row.note or nil
+        dest.page, dest.pos0, dest.pos1 = row.pos0, row.pos0, row.pos1
+        if changes then
+            dest.grimmory_base = {
+                server_values = values(row), local_values = local_values(dest), text = dest.text,
+                pos0 = dest.pos0, pos1 = dest.pos1,
+            }
+        end
+    end
+    if changes then
+        if #unlinked > 0 then return false, "unmatched local highlight" end
+        return self.doc_metadata:commitAnnotations(path, result, changes)
+    end
+    self.doc_metadata:setAnnotations(path, result)
+    return true
 end
 
 ---@return GrimmoryAnnotation[] annotations
@@ -274,18 +195,18 @@ function GrimmoryReadingAnnotations:getAnnotations(book_path)
 
     local grimmory_annotations = {}
 
-    with_cfi_resolver(
+    local converted = with_cfi_resolver(
         book_path,
         function(cfi_resolver)
             for _, annotation in ipairs(annotations) do
                 -- Annotations without pos0 / pos1 are bookmarks
-                if annotation.pos0 ~= nil and annotation.pos1 ~= nil then
+                if annotation.pos0 or annotation.pos1 or annotation.grimmory_id then
+                    assert(annotation.pos0 and annotation.pos1)
+                    local first, last = annotation.pos0, annotation.pos1
                     ---@type GrimmoryAnnotation
                     local grimmory_annotation = {
                         id = annotation.grimmory_id,
                         book_id = -1,
-                        created_at = from_annotation_datetime(annotation.datetime),
-                        updated_at = from_annotation_datetime(annotation.datetime_updated),
                         cfi = cfi_resolver:xpointerRangeToCFI(annotation.pos0, annotation.pos1),
                         chapter = annotation.chapter,
                         text = annotation.text,
@@ -294,13 +215,20 @@ function GrimmoryReadingAnnotations:getAnnotations(book_path)
                         style = KOREADER_STYLE_MAP[annotation.drawer] or DEFAULT_GRIMMORY_STYLE,
                     }
 
-                    table.insert(grimmory_annotations, grimmory_annotation)
+                    local row = grimmory_annotation
+                    assert(type(row.cfi) == "string" and row.cfi ~= "")
+                    row.previous = annotation.grimmory_base
+                    row.matches = function(other)
+                        return row.cfi == other.cfi or (is_same_xpointer(first, other.pos0)
+                            and is_same_xpointer(last, other.pos1))
+                    end
+                    table.insert(grimmory_annotations, row)
                 end
             end
         end
     )
 
-    return grimmory_annotations
+    if converted then return grimmory_annotations end
 end
 
 return GrimmoryReadingAnnotations

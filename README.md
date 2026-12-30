@@ -11,7 +11,7 @@
 > Please report any bugs or issues.
 
 Read your books from Grimmory, sync your shelves, and track reading
-progress automatically.
+progress automatically. [EPUB highlight and note sync](PAIRING.md#epub-annotations) is optional.
 
 ## Installation
 
@@ -28,4 +28,4 @@ Use **Tools → Grimmory → About Grimmory Sync → Check for Updates** and res
 
 Distributed under the terms of the [AGPL-3.0 License](./LICENSE).
 
-[latest-plugin]: https://github.com/knd775/grimmory.koplugin/releases/download/v0.1.0-qr/download/grimmory.koplugin.zip
+[latest-plugin]: https://github.com/knd775/grimmory.koplugin/releases/download/v0.1.1-qr/grimmory.koplugin.zip

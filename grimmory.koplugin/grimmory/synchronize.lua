@@ -163,74 +163,28 @@ function GrimmorySynchronize:pushBookSessions(book_id, callback)
     end
 end
 
----@param book_path string
----@param book_grimmory_id integer
-function GrimmorySynchronize:pushBookAnnotations(book_path, book_grimmory_id)
-    local local_annotations = self.reading_annotations:getAnnotations(book_path)
+local Reconcile = require("grimmory/reading/reconcile")
 
-    local modified_grimmory_annotations = self.doc_metadata:getModifiedGrimmoryAnnotations(book_path)
-
-    local is_modified_by_id = {}
-    for _, modified_id in ipairs(modified_grimmory_annotations) do
-        is_modified_by_id[tostring(modified_id)] = true
-
-        logger:dbg("Deleting annotation frim Grimmory:", book_path, "-", modified_id)
-        self.api:deleteAnnotation(modified_id)
-
-        -- Even if the delete fails - which it does today with a 5xx instead of 404 - we
-        -- should continue to remove the annotation and assume it's just gone.
-        --
-        -- Once this bug (grimmory-tools/grimmory#1858) is fixed we can add the check
-        -- back in for the `ok` of `deleteAnnotation` calls.
-        self.doc_metadata:removeModifiedGrimmoryAnnotation(book_path, modified_id)
+function GrimmorySynchronize:syncAnnotations(path, id, callback)
+    if not self.settings:getSyncAnnotations() or not path:lower():match("%.epub$") then return end
+    local ok, synced, reason = pcall(Reconcile.sync, self.api, self.reading_annotations, self.doc_metadata, path, id)
+    if not ok or not synced then
+        reason = ok and reason or "annotation processing failed"
+        logger:warn("Annotation sync pending:", path, reason)
+        callback({state = "annotation-error", book_path = path, message = reason})
     end
+end
 
-    for _, annotation in ipairs(local_annotations) do
-        if annotation.id ~= nil and is_modified_by_id[tostring(annotation.id)] then
-            annotation.id = nil
-        end
-
-        if annotation.id == nil then
-            -- This is a "new" annotation.
-            local create_ok, remote_annotation = self.api:createAnnotation(
-                book_grimmory_id,
-                annotation.cfi,
-                annotation.chapter,
-                annotation.text,
-                annotation.color,
-                annotation.style,
-                annotation.note
-            )
-
-            if create_ok then
-                logger:dbg("Created annotation for book:", book_path)
-            else
-                logger:err("Failed to push annotation", remote_annotation)
-            end
+function GrimmorySynchronize:syncPendingAnnotations(callback)
+    if not self.settings:getSyncAnnotations() then return end
+    for _, book in ipairs(self.repository:linkedBooks()) do
+        if book.path:lower():match("%.epub$") and util.fileExists(book.path)
+            and self.doc_metadata:hasPendingAnnotations(book.path) and util.partialMD5(book.path) == book.hash then
+            self:syncAnnotations(book.path, book.id, callback)
         end
     end
 end
 
----@param book_path string
----@param book_grimmory_id integer
-function GrimmorySynchronize:pullBookAnnotations(book_path, book_grimmory_id)
-    local annotations_ok, annotations = self.api:getAnnotations(book_grimmory_id)
-
-    if not annotations_ok or annotations == nil then
-        logger:err("Failed pulling annotations from Grimmory:", book_grimmory_id)
-        return
-    end
-
-    logger:dbg("Writing annotations to:", book_path)
-
-    self.reading_annotations:applyAnnotations(
-        book_path,
-        annotations
-    )
-end
-
----@param book_id integer
----@param callback function
 function GrimmorySynchronize:pushBookMetadata(book_id, callback)
     self:pushBookProgress(book_id, callback)
     self:pushBookSessions(book_id, callback)
@@ -849,7 +803,7 @@ function GrimmorySynchronize:pullBooks(callback)
 
                 logger:dbg("Book removed from upstream:", path)
 
-                if self.settings:getDownloadRemoveBooks() then
+                if self.settings:getDownloadRemoveBooks() and not self.doc_metadata:hasPendingAnnotations(path) then
                     self:removeBook(path)
                 else
                     -- Even if we don't remove the book we should remove it
@@ -890,6 +844,7 @@ function GrimmorySynchronize:synchronizeAll(callback)
     -- First, tell Grimmory about all of our reading
     logger:info("Pushing pending book metadata")
     self:pushAllPendingBookMetadata(callback)
+    self:syncPendingAnnotations(callback)
 
     -- Then pull the shelves
     logger:info("Synchronizing shelves")
@@ -943,13 +898,8 @@ function GrimmorySynchronize:synchronizeBook(book_path, refresh_book, callback)
         end
     end
 
-    -- Pull annotations from Grimmory
-    if grimmory_id and self.settings:getSyncAnnotations() then
-        logger:info("Pushing book annotations:", book_path)
-        self:pushBookAnnotations(book_path, grimmory_id)
-
-        logger:info("Pulling book annotations:", book_path)
-        self:pullBookAnnotations(book_path, grimmory_id)
+    if grimmory_id then
+        self:syncAnnotations(book_path, grimmory_id, callback)
     end
 
     -- First, tell Grimmory about all of our reading

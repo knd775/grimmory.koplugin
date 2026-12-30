@@ -817,4 +817,20 @@ function GrimmoryLocalRepository:getBooksPendingSync(
     return book_ids
 end
 
+function GrimmoryLocalRepository:linkedBooks()
+    local ok, books = with_database(self.database_path, function(conn)
+        local stmt = conn:prepare([[
+            SELECT book_path, partial_md5, grimmory_id FROM book WHERE grimmory_id IS NOT NULL
+        ]])
+        local result = {}
+        for row in stmt:rows() do
+            result[#result + 1] = {path = row[1], hash = row[2], id = tonumber(row[3])}
+        end
+        stmt:close()
+        return result
+    end)
+    if not ok then error("Could not list linked books") end
+    return books
+end
+
 return GrimmoryLocalRepository
