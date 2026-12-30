@@ -7,7 +7,7 @@ const rand = () => randomBytes(32).toString('base64url');
 async function setup(t) {
   let time = Date.now();
   const issuer='https://id.example.org/realms/library';
-  const app=companion({BOOKS_ORIGIN:books,GRIMMORY_INTERNAL:'http://grimmory:6060'},()=>time,async url=>{
+  const app=companion({BOOKS_ORIGIN:books,SHELFMARK_ORIGIN:'https://shelf.example.org',GRIMMORY_INTERNAL:'http://grimmory:6060'},()=>time,async url=>{
     if (url==='http://grimmory:6060/api/v1/public-settings') return Response.json({oidcEnabled:true,
       oidcProviderDetails:{issuerUri:issuer,clientId:'myclient',scopes:'openid profile'}});
     assert.equal(url,issuer+'/.well-known/openid-configuration');
@@ -23,7 +23,7 @@ async function setup(t) {
   const approve=(pin=session.pin,origin=books)=>fetch(url+'approve',{redirect:'manual',method:'POST',
     headers:{origin},body:new URLSearchParams({id:session.id,pin})});
   const poll=(secret=session.secret)=>post('poll',{secret});
-  return {get,post,session,approve,poll,params,advance:ms=>time+=ms};
+  return {url,get,post,session,approve,poll,params,advance:ms=>time+=ms};
 }
 test('phone approval binds state and browser, single-use delivery to reader',async t=>{
   const {get,post,poll,session,approve,params}=await setup(t);
@@ -74,4 +74,39 @@ test('discovery validates issuer and authorization URL, including legacy configu
   assert.equal((await read(issuer,issuer+'/authorize')).endpoint,issuer+'/authorize');
   await assert.rejects(read(issuer+'/other',issuer+'/authorize'),/Issuer mismatch/);
   await assert.rejects(read(issuer,'http://id.example.org/login'),/HTTPS/);
+});
+
+test('reader form retains same-origin request provenance and displays origin errors', async t=>{
+  const {get,session,approve}=await setup(t);
+  const r=await get('scan?id='+session.id);
+  assert.equal(r.headers.get('referrer-policy'),'same-origin');
+  const rejected=await approve(session.pin,'null');
+  assert.equal(rejected.status,403);
+  assert.match(await rejected.text(),/Sign-in blocked/);
+});
+
+test('Shelfmark browser redirect is origin-bound, single-use and separate from device pairing', async t=>{
+  const {url,get,post,poll}=await setup(t);
+  const params={state:rand(),nonce:rand(),challenge:rand()};
+  const begin=origin=>fetch(url+'shelfmark',{method:'POST',redirect:'manual',headers:{origin},body:new URLSearchParams(params)});
+  assert.equal((await begin('https://other.example')).status,403);
+  const r=await begin('https://shelf.example.org');
+  assert.equal(r.status,303);
+  const redirect=new URL(r.headers.get('location'));
+  assert.equal(redirect.searchParams.get('code_challenge'),params.challenge);
+  assert.equal(redirect.searchParams.get('redirect_uri'),books+'/pair/oauth2-callback');
+  const cookie=r.headers.get('set-cookie').split(';')[0];
+  const path='oauth2-callback?code=secretcode&state='+params.state;
+  assert.equal((await get(path)).status,410);
+  const back=await get(path,{cookie});
+  const target=new URL(back.headers.get('location'));
+  assert.equal(target.origin+target.pathname,'https://shelf.example.org/api/grimmory/oauth2-callback');
+  assert.ok(!target.href.includes('secretcode'));
+  const ticket=target.searchParams.get('ticket');
+  assert.equal((await get(path,{cookie})).status,410);
+  assert.equal((await poll(ticket)).status,410);
+  assert.equal((await post('shelfmark/exchange',{ticket,state:rand()})).status,410);
+  const redeem=()=>post('shelfmark/exchange',{ticket,state:params.state});
+  assert.deepEqual(await (await redeem()).json(),{code:'secretcode'});
+  assert.equal((await redeem()).status,410);
 });
