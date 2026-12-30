@@ -1,0 +1,26 @@
+services:
+  pairing:
+    image: ghcr.io/knd775/grimmory-pair:v0.1.0-qr
+    user: node
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks: [proxy]
+    environment:
+      BOOKS_ORIGIN: https://books.example.org
+      POCKET_ID_ORIGIN: https://id.example.org
+      GRIMMORY_INTERNAL: http://grimmory:6060
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: proxy
+      traefik.http.routers.grimmory-pair.rule: "Host(`books.example.org`) && PathPrefix(`/pair/`)"
+      traefik.http.routers.grimmory-pair.priority: "150"
+      traefik.http.routers.grimmory-pair.entrypoints: https
+      traefik.http.routers.grimmory-pair.tls: "true"
+      traefik.http.routers.grimmory-pair.tls.certresolver: letsencrypt
+      traefik.http.services.grimmory-pair.loadbalancer.server.port: "8080"
+
+networks:
+  proxy:
+    external: true

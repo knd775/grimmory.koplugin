@@ -58,7 +58,7 @@ function DialogManager:showConnectionSettings()
             {
                 text = self.settings:getBaseUri(),
                 description = _("Server URL"),
-                hint = _("http://example.com:port"),
+                hint = _("https://books.example.com"),
             },
             {
                 text = self.settings:getUsername(),
@@ -84,6 +84,10 @@ function DialogManager:showConnectionSettings()
                 callback = function()
                     local fields = dialog:getFields()
 
+                    if self.settings.data.paired then
+                        local connected = self.api:getServerVersion()
+                        return self:toast(connected and "Paired session connected." or "Session unavailable. Retry or pair again.")
+                    end
                     local ok, version = self.api:testConnection(
                         fields[1],
                         fields[2],
@@ -102,6 +106,10 @@ function DialogManager:showConnectionSettings()
                 callback = function()
                     local fields = dialog:getFields()
 
+                    if self.settings.data.paired and (fields[1]:gsub("/+$","") ~= self.settings:getBaseUri()
+                            or fields[2] ~= "" or fields[3] ~= "") then
+                        return self:toast("Forget QR session before changing credentials or server.")
+                    end
                     self.settings:setBaseUri(fields[1])
                     self.settings:setUsername(fields[2])
                     self.settings:setPassword(fields[3])

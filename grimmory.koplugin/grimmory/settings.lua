@@ -63,7 +63,7 @@ local DEFAULTS = {
     sync_download_directory = "grimmory/",
     sync_reading_sessions = true,
     sync_reading_progress = true,
-    sync_annotations = true,
+    sync_annotations = false,
     sync_shelves_as_collections = true,
     sync_retain_empty_shelves = false,
     device_id = random.uuid(),
@@ -114,7 +114,6 @@ function GrimmorySettings:write()
             return false
         end
 
-        logger:dbg("Saving settings data", self.data)
         self.settings:saveSetting(SETTING_KEY, self.data)
         self.settings:flush()
         logger:dbg("Settings saved and flushed successfully")

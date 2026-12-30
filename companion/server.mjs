@@ -1,0 +1,122 @@
+import { createServer } from 'node:http';
+import { randomBytes, randomInt } from 'node:crypto';
+import { pathToFileURL } from 'node:url';
+
+const token = () => randomBytes(32).toString('base64url');
+const valid = value => typeof value === 'string' && /^[\w-]{43}$/.test(value);
+const lifetime = 240000;
+
+function origin(value) {
+  const url = new URL(value);
+  if (url.protocol !== 'https:' || url.origin !== value) throw Error('Expected an HTTPS origin without trailing slash');
+  return url.origin;
+}
+
+export function companion(env, now = Date.now) {
+  const books = origin(env.BOOKS_ORIGIN);
+  const issuer = origin(env.POCKET_ID_ORIGIN);
+  let client = env.OIDC_CLIENT_ID, scope = env.OIDC_SCOPE;
+  async function discover() {
+    if (client) return true;
+    const response = await fetch(env.GRIMMORY_INTERNAL + '/api/v1/public-settings',
+      {redirect:'error', signal:AbortSignal.timeout(4000)});
+    if (!response.ok) return false;
+    const {oidcEnabled, oidcProviderDetails:p} = await response.json();
+    if (!oidcEnabled || !p?.clientId || p.issuerUri?.replace(/\/$/, '') !== issuer) return false;
+    scope ||= p.scopes?.trim();
+    client = p.clientId;
+    return true;
+  }
+  const sessions = new Map();
+  const sweep = () => {
+    for (const [id, session] of sessions) if (session.until <= now()) sessions.delete(id);
+  };
+  const server = createServer(async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'");
+    const json = (status, data) => res.writeHead(status, {'Content-Type':'application/json'}).end(JSON.stringify(data));
+    const page = (status, title, body) => res.writeHead(status, {'Content-Type':'text/html; charset=utf-8'}).end(`<!doctype html>
+      <html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1">
+      <title>${title}</title><style>body{font:17px/1.5 system-ui;margin:12vh auto;padding:0 22px;max-width:28rem;color:#222}
+      h1{font-size:1.6rem}input,button{display:block;box-sizing:border-box;width:100%;padding:.7rem;font:inherit;margin:.6rem 0;border:1px solid #aaa;border-radius:6px}
+      button{background:#222;color:white}input{letter-spacing:.35rem;text-align:center;font-size:1.5rem}</style>
+      <main><h1>${title}</h1>${body}</main></html>`);
+    const expired = () => page(410,'Pairing expired','Start a new pairing on your reader.');
+    try {
+      sweep();
+      const {pathname, searchParams: q} = new URL(req.url, books);
+      const route = req.method + ' ' + pathname;
+      if (route === 'GET /pair/health') return json(200,{ok:true});
+      if (req.headers.origin && req.headers.origin !== books) return json(403,{});
+      let body = '';
+      if (req.method === 'POST') {
+        req.setEncoding('utf8');
+        for await (const chunk of req) {
+          body += chunk;
+          if (body.length > 4096) return json(413,{});
+        }
+      }
+      if (route === 'POST /pair/start' || route === 'POST /pair/poll') {
+        if (!req.headers['content-type']?.startsWith('application/json')) return json(415,{});
+        const {state, nonce, challenge, secret} = JSON.parse(body);
+        if (route === 'POST /pair/start') {
+          if (![state, nonce, challenge].every(valid)) return json(400,{});
+          if (!await discover().catch(() => false)) return json(503,{});
+          if (sessions.size >= 128) return json(429,{});
+          if ([...sessions.values()].some(s => s.state === state)) return json(409,{});
+          const id = token(), pin = String(randomInt(100000,1000000)), key = token();
+          sessions.set(id,{state, nonce, challenge, pin, key, tries:0, until:now()+lifetime});
+          return json(201,{id,pin,secret:key});
+        }
+        if (!valid(secret)) return json(400,{});
+        for (const [id,s] of sessions) {
+          if (secret !== s.key) continue;
+          if (!s.code) return json(202,{pending:true});
+          sessions.delete(id);
+          return json(200,{code:s.code});
+        }
+        return json(410,{});
+      }
+      if (route === 'GET /pair/scan') {
+        const id = q.get('id'), s = sessions.get(id);
+        if (!s || s.browser) return expired();
+        return page(200,'Connect your KOReader',`<p>Only continue if you started this on your own reader. It will have access to your Grimmory account.</p>
+          <form method="post" action="/pair/approve"><input type="hidden" name="id" value="${id}">
+          <label>Six digits shown on your reader<input required name="pin" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off"></label>
+          <button>Continue with Pocket ID</button></form>`);
+      }
+      if (route === 'POST /pair/approve') {
+        if (req.headers.origin !== books) return json(403,{});
+        const form = new URLSearchParams(body), id = form.get('id'), s = sessions.get(id);
+        if (!s || s.browser) return expired();
+        if (form.get('pin') !== s.pin) {
+          if (++s.tries >= 5) sessions.delete(id);
+          return page(403,'Incorrect code','Scan again and enter the code displayed on your reader.');
+        }
+        s.browser = token();
+        const params = new URLSearchParams({client_id:client,response_type:'code',scope:scope || 'openid profile email groups offline_access',
+          redirect_uri:books+'/pair/oauth2-callback',state:s.state,nonce:s.nonce,code_challenge:s.challenge,code_challenge_method:'S256'});
+        return res.writeHead(303,{Location:issuer+'/authorize?'+params,
+          'Set-Cookie':'__Host-pair='+s.browser+'; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=240'}).end();
+      }
+      if (route === 'GET /pair/oauth2-callback') {
+        const cookie = req.headers.cookie?.match(/(?:^|;\s*)__Host-pair=([\w-]{43})(?:;|$)/)?.[1];
+        const match = [...sessions].find(([,s]) => cookie && s.browser === cookie && s.state === q.get('state'));
+        if (!match || match[1].code) return expired();
+        res.setHeader('Set-Cookie','__Host-pair=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0');
+        if (!q.get('code') || q.has('error')) { sessions.delete(match[0]); return expired(); }
+        match[1].code = q.get('code');
+        match[1].until = Math.min(match[1].until, now()+45000);
+        return res.writeHead(303,{Location:'/pair/done'}).end();
+      }
+      if (route === 'GET /pair/done') return page(200,'Return to your reader','Check the pairing result on KOReader. You can close this tab.');
+      json(404,{});
+    } catch { if (!res.headersSent) json(400,{}); }
+  });
+  const timer = setInterval(sweep, 10000).unref();
+  server.on('close', () => clearInterval(timer));
+  return server;
+}
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) companion(process.env).listen(8080);

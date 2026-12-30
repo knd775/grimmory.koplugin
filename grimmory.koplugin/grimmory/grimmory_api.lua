@@ -264,7 +264,18 @@ function GrimmoryAPI:rawRequest(method, uri, data, headers, sink)
     if sink == nil then
         sink = ltn12.sink.table(response_table)
     end
+    local ca
+    if client == https then
+        local ssl = require("ssl")
+        ca = ssl.get_system_ca and ssl.get_system_ca()
+        if not ca then
+            local f = io.open("data/ca-bundle.crt", "r")
+            if f then f:close(); ca = "data/ca-bundle.crt" end
+        end
+        if not ca then return false, 0, "Missing TLS certificate bundle" end
+    end
     local _, code, _ = client.request({
+        redirect = false, cafile = ca, verify = ca and "peer" or nil,
         url = uri,
         method = method,
         headers = headers,
@@ -280,7 +291,7 @@ function GrimmoryAPI:rawRequest(method, uri, data, headers, sink)
         if success then
             response = decodedResponse
         else
-            logger:warn("Failed to parse JSON:", response_text)
+            logger:warn("Non-JSON response")
         end
     end
 
@@ -290,7 +301,7 @@ function GrimmoryAPI:rawRequest(method, uri, data, headers, sink)
     end
 
     if code >= 400 then
-        logger:dbg("Grimmory Connector Request Error", method, uri, code, response)
+        logger:dbg("Grimmory Connector Request Error", method, uri, code)
         if type(response) == "table" then
             if response.message then
                 response = response.message
@@ -309,6 +320,22 @@ function GrimmoryAPI:request(method, path, data, headers, sink)
     headers = headers or {}
 
     local uri = self:getUri(path)
+
+    if self.settings.data.paired then
+        local session = require("grimmory/session")
+        local token = session.access(self)
+        if not token then return false, 0, "Session unavailable. Retry or pair again." end
+        headers.Authorization = "Bearer " .. token
+        local ok, code, response = self:rawRequest(method, uri, data, headers, sink)
+        if code == 401 then
+            local fresh = session.access(self, token)
+            if fresh and not sink then
+                headers.Authorization = "Bearer " .. fresh
+                return self:rawRequest(method, uri, data, headers)
+            end
+        end
+        return ok, code, response
+    end
 
     if self.cached_refresh_token ~= nil and self.cached_token_expiry <= os.time() then
         -- If token exists but is expired, try to refresh
