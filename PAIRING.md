@@ -13,7 +13,7 @@ Pair KOReader with Grimmory using your phone and Grimmory's existing OpenID Conn
 
 1. Back up existing KOReader settings, books and sidecars. Exit KOReader. If installed, move the old grimmory.koplugin folder outside the plugins directory. Unzip the plugin archive into KOReader's plugins directory so the file is plugins/grimmory.koplugin/main.lua. Restart KOReader.
 2. Open Tools → Grimmory → Connection Settings. Enter `https://books.example.org`, leave username and password empty, and tap **Apply**. Skip the password test.
-3. Choose **Pair with QR code**. Scan the QR on your phone, enter the six digits from the reader's title bar, and sign in through your provider. Keep the reader awake on Wi-Fi with the QR visible. Wait for KOReader to confirm success. Restart KOReader and use Connection Settings → Test to verify the persisted login.
+3. Choose **Pair with QR code**. Scan the QR on your phone, enter the six digits shown above the QR code, and sign in through your provider. Keep the reader awake on Wi-Fi with the QR visible. Wait for KOReader to confirm success. Restart KOReader and use Connection Settings → Test to verify the persisted login.
 4. Start with one test book. Avoid simultaneous offline progress edits.
 
 ## EPUB annotations

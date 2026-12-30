@@ -1,7 +1,7 @@
 local sha = require("ffi/sha2")
 local Session = require("grimmory/session")
 local UI = require("ui/uimanager")
-local QR = require("ui/widget/qrmessage")
+local QR = require("grimmory/ui/pairing_code")
 local Network = require("ui/network/manager")
 local socketutil = require("socketutil")
 local Pair = {}
@@ -68,7 +68,7 @@ local function start(dialog, base)
         finish("Paired with Grimmory. Restart KOReader before syncing.")
     end
     qr = QR:new{
-        title = "Pair KOReader   " .. session.pin,
+        pin = session.pin,
         text = base .. "/pair/scan?id=" .. session.id,
         dismiss_callback = function() closed = true; UI:unschedule(poll) end,
     }

@@ -28,4 +28,4 @@ Use **Tools → Grimmory → About Grimmory Sync → Check for Updates** and res
 
 Distributed under the terms of the [AGPL-3.0 License](./LICENSE).
 
-[latest-plugin]: https://github.com/knd775/grimmory.koplugin/releases/download/v0.1.2-qr/grimmory.koplugin.zip
+[latest-plugin]: https://github.com/knd775/grimmory.koplugin/releases/download/v0.1.3-qr/grimmory.koplugin.zip

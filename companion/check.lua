@@ -15,7 +15,7 @@ package.loaded["ui/uimanager"]={
     scheduleIn=function(_,_,fn) scheduled=fn end,
     unschedule=function() scheduled=nil end
 }
-package.loaded["ui/widget/qrmessage"]={new=function(_,o) return o end}
+package.loaded["grimmory/ui/pairing_code"]={new=function(_,o) return o end}
 package.loaded["ui/network/manager"]={goOnlineToRun=function(_,f) f() end}
 package.loaded["grimmory/logger"]={new=function() return {warn=noop} end}
 package.loaded["grimmory/plugin_metadata"]={}
@@ -57,7 +57,7 @@ local function raw(_,_,url,data,headers)
 end
 api.rawRequest=raw
 require("grimmory/pair").open(dialog)
-assert(shown and shown.title:match("123456") and shown.text=="https://books.example.org/pair/scan?id=scan",message)
+assert(shown and shown.pin=="123456" and shown.text=="https://books.example.org/pair/scan?id=scan",message)
 scheduled()
 scheduled()
 assert(not scheduled and settings.data.password=="" and settings.data.paired,message)
