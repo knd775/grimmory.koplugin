@@ -14,6 +14,7 @@ local Event = require("ui/event")
 local ReadCollection = require("readcollection")
 local WidgetContainer = require("ui/widget/container/widgetcontainer")
 
+local Automatic = require("grimmory/automatic")
 local GrimmoryDocMetadata = require("grimmory/doc_metadata")
 local GrimmoryDialogManager = require("grimmory/ui/dialog_manager")
 local GrimmoryExecutor = require("grimmory/executor")
@@ -41,8 +42,6 @@ local logger = GrimmoryLogger:new()
 local Grimmory = WidgetContainer:extend{
     name = "grimmory",
     is_doc_only = false,
-    periodic_sync_cancel = nil,
-    periodic_sync_update = nil,
     release_check_cancel = nil,
     menu = nil,
     is_synchronizing = false,
@@ -191,22 +190,32 @@ end
 function Grimmory:onExit()
     logger:dbg("Exiting")
 
+    Automatic.stop(self)
     self.scheduler:clear()
     self.executor:clear()
+end
+
+function Grimmory:endReadingSession()
+    if self.page_pending then
+        self.page_pending = false
+        self.reading_recorder:onPageUpdate()
+    end
+    self.reading_recorder:onSessionEnd()
 end
 
 function Grimmory:onSuspend()
     logger:dbg("Device is suspending")
 
-    self.reading_recorder:onSessionEnd()
+    self:endReadingSession()
 
     if self.settings:getSyncOnSuspend() then
-       self:onGrimmorySync(false)
+        Automatic.push(self)
     end
 end
 
 function Grimmory:onResume()
     logger:dbg("Device is resuming")
+    Automatic.scheduleProgress(self)
 
     if self.settings:getSyncReadingProgress() then
         self:pullProgressForOpenBook()
@@ -218,10 +227,10 @@ end
 function Grimmory:onPowerOff()
     logger:dbg("Device is powering off")
 
-    self.reading_recorder:onSessionEnd()
+    self:endReadingSession()
 
     if self.settings:getSyncOnPowerOff() then
-       self:onGrimmorySync(false)
+        Automatic.push(self)
     end
 end
 
@@ -241,22 +250,29 @@ function Grimmory:onPageUpdate(page)
     -- Run after everything else does for a page event.
     -- This prevents issues like the previous page's xpointer being
     -- returned for a given page.
+    self.page_pending = true
     UIManager:nextTick(function()
-        self.reading_recorder:onPageUpdate()
+        if not self.page_pending then return end
+        self.page_pending = false
+        if self.reading_recorder:onPageUpdate() then
+            Automatic.scheduleProgress(self)
+        end
     end)
 end
 
 function Grimmory:onCloseDocument()
     logger:dbg("Document closing")
 
-    self.reading_recorder:onSessionEnd()
+    self:endReadingSession()
 
+    Automatic.stop(self)
     if self.settings:getSyncOnCloseDocument() then
-        -- Do not block the UI thread
-        UIManager:nextTick(function()
-            self:onGrimmorySync(false)
-        end)
+        Automatic.push(self)
     end
+end
+
+function Grimmory:onShowingReader()
+    Automatic.stop(self)
 end
 
 function Grimmory:onAnnotationsModified(annotation_info)
@@ -282,43 +298,7 @@ end
 function Grimmory:onGrimmorySettingsChanged()
     logger:dbg("Settings Changed")
 
-    self:onSchedulePeriodicPush()
-end
-
-function Grimmory:onSchedulePeriodicPush()
-    if self.settings:getSyncPeriodically() then
-        -- If we want to sync we need to either update
-        -- and existing schedule if we already scheduled
-
-        local frequency_seconds = self.settings:getSyncFrequency() * 60
-
-        if self.periodic_sync_update then
-            -- We already have an interval set up, so we should update
-            -- it with a new frequency
-            self.periodic_sync_update(frequency_seconds)
-        else
-            -- We don't have an existing sync update helper so we need
-            -- to schedule a new interval.
-            local cancel, update = self.scheduler:interval(
-                frequency_seconds,
-                function()
-                    self:onGrimmorySync(false)
-                end
-            )
-
-            self.periodic_sync_cancel = cancel
-            self.periodic_sync_update = update
-        end
-    else
-        -- We don't want to sync anymore so we need to cancel
-        -- if it's defined and clean up the cancel / update props
-        if self.periodic_sync_cancel then
-            self.periodic_sync_cancel()
-        end
-
-        self.periodic_sync_cancel = nil
-        self.periodic_sync_update = nil
-    end
+    Automatic.configure(self)
 end
 
 function Grimmory:pullProgressForOpenBook()
@@ -570,6 +550,7 @@ function Grimmory:onGrimmorySync(verbose, book_path, refresh_book)
 
         self.is_synchronizing = false
         self.menu:onGrimmorySyncComplete()
+        Automatic.finish()
 
         if close_callback then
             pcall(close_callback)

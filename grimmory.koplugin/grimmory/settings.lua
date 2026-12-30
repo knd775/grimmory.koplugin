@@ -29,6 +29,8 @@ local logger = GrimmoryLogger:new()
 ---@field sync_on_power_off boolean
 ---@field sync_enable_wifi boolean
 ---@field sync_periodically boolean
+---@field progress_frequency? number
+---@field library_periodically? boolean
 ---@field sync_frequency number
 ---@field sync_shelves boolean
 ---@field download_remove_books boolean
@@ -51,11 +53,11 @@ local DEFAULTS = {
     password = "",
     session_threshold_seconds = 30,
     session_threshold_pages = 0,
-    sync_on_close_document = false,
-    sync_on_suspend = false,
+    sync_on_close_document = true,
+    sync_on_suspend = true,
     sync_on_power_off = false,
     sync_enable_wifi = false,
-    sync_periodically = false,
+    sync_periodically = true,
     sync_frequency = 120,
     sync_shelves = true,
     download_remove_books = false,
@@ -100,6 +102,13 @@ function GrimmorySettings:init()
 
     if success then
         self.data = result
+        -- Preserve an explicit opt-out. Existing periodic users keep library
+        -- sync, but their old short progress interval must not drive it.
+        if result.library_periodically == nil then
+            result.library_periodically = result.sync_periodically == true
+            result.sync_frequency = math.max(DEFAULTS.sync_frequency, tonumber(result.sync_frequency) or 0)
+            self:write()
+        end
     else
         logger:err("Error reading settings, using defaults", result)
         self.data = DEFAULTS
@@ -327,12 +336,30 @@ function GrimmorySettings:toggleSyncPeriodically()
     self:write()
 end
 
+function GrimmorySettings:getProgressFrequency()
+    return self.data.progress_frequency or 3
+end
+
+function GrimmorySettings:setProgressFrequency(minutes)
+    self.data.progress_frequency = minutes
+    self:write()
+end
+
+function GrimmorySettings:getLibraryPeriodically()
+    return self.data.library_periodically == true
+end
+
+function GrimmorySettings:toggleLibraryPeriodically()
+    self.data.library_periodically = not self:getLibraryPeriodically()
+    self:write()
+end
+
 function GrimmorySettings:getSyncFrequency()
     return self.data.sync_frequency or DEFAULTS.sync_frequency
 end
 
-function GrimmorySettings:setSyncFrequency(seconds)
-    self.data.sync_frequency = seconds
+function GrimmorySettings:setSyncFrequency(minutes)
+    self.data.sync_frequency = minutes
     self:write()
 end
 

@@ -201,13 +201,13 @@ function DialogManager:showTargetShelvesSettings()
     UIManager:show(dialog)
 end
 
-function DialogManager:showSyncFrequencySettings()
+function DialogManager:showSyncFrequencySettings(progress)
     local dialog
     dialog = MultiInputDialog:new({
-        title = _("Periodic Sync Frequency"),
+        title = progress and _("Progress Interval") or _("Library Interval"),
         fields = {
             {
-                text = self.settings:getSyncFrequency(),
+                text = progress and self.settings:getProgressFrequency() or self.settings:getSyncFrequency(),
                 description = _("Minutes between synchronization"),
                 input_type = "number"
             },
@@ -226,7 +226,13 @@ function DialogManager:showSyncFrequencySettings()
                     callback = function()
                         local fields = dialog:getFields()
 
-                        self.settings:setSyncFrequency(math.max(1, fields[1]))
+                        local minutes = tonumber(fields[1])
+                        if not minutes or minutes < 1 or minutes ~= math.floor(minutes) then return end
+                        if progress then
+                            self.settings:setProgressFrequency(minutes)
+                        else
+                            self.settings:setSyncFrequency(minutes)
+                        end
 
                         UIManager:broadcastEvent(Event:new("GrimmorySettingsChanged"))
 

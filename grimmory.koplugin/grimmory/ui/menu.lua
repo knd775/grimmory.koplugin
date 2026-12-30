@@ -76,7 +76,7 @@ end
 function GrimmoryMenu:getAutomaticSyncOptionsMenu()
     return {
         {
-            text = _("On Close Document"),
+            text = _("Sync Progress on Close"),
             checked_func = function()
                 return self.settings:getSyncOnCloseDocument()
             end,
@@ -87,7 +87,7 @@ function GrimmoryMenu:getAutomaticSyncOptionsMenu()
             keep_menu_open = true,
         },
         {
-            text = _("On Suspend"),
+            text = _("Sync Progress on Suspend"),
             checked_func = function()
                 return self.settings:getSyncOnSuspend()
             end,
@@ -98,7 +98,7 @@ function GrimmoryMenu:getAutomaticSyncOptionsMenu()
             keep_menu_open = true,
         },
         {
-            text = _("On Power Off"),
+            text = _("Sync Progress on Power Off"),
             checked_func = function()
                 return self.settings:getSyncOnPowerOff()
             end,
@@ -110,7 +110,7 @@ function GrimmoryMenu:getAutomaticSyncOptionsMenu()
             separator = true,
         },
         {
-            text = _("Periodically Sync"),
+            text = _("Periodically Sync Progress"),
             checked_func = function()
                 return self.settings:getSyncPeriodically()
             end,
@@ -122,8 +122,28 @@ function GrimmoryMenu:getAutomaticSyncOptionsMenu()
         },
         {
             text_func = function()
+                return T(_("Progress Interval: %1 minutes"), self.settings:getProgressFrequency())
+            end,
+            callback = function()
+                self.dialog_manager:showSyncFrequencySettings(true)
+            end,
+            separator = true,
+        },
+        {
+            text = _("Periodically Sync Library"),
+            checked_func = function()
+                return self.settings:getLibraryPeriodically()
+            end,
+            callback = function()
+                self.settings:toggleLibraryPeriodically()
+                UIManager:broadcastEvent(Event:new("GrimmorySettingsChanged"))
+            end,
+            keep_menu_open = true,
+        },
+        {
+            text_func = function()
                 local frequency = self.settings:getSyncFrequency()
-                return T(_("Frequency: %1 minutes"), frequency)
+                return T(_("Library Interval: %1 minutes"), frequency)
             end,
             callback = function()
                 self.dialog_manager:showSyncFrequencySettings()

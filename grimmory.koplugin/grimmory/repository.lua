@@ -79,6 +79,7 @@ end
 ---@field grimmory_id number | nil
 ---@field book_md5 string
 ---@field book_path string
+---@field event_id integer
 ---@field end_time number
 ---@field end_progress number
 ---@field end_page number | nil
@@ -130,7 +131,15 @@ function GrimmoryLocalRepository:runMigrations()
             with_database(
                 self.database_path,
                 function(database)
-                    database:exec(sql)
+                    -- ljsqlite3 exec splits on semicolons, including those
+                    -- inside trigger bodies. Prepare a trigger as one statement.
+                    if sql_filepath:match("%.trigger%.sql$") then
+                        local stmt = database:prepare(sql)
+                        stmt:step()
+                        stmt:close()
+                    else
+                        database:exec(sql)
+                    end
                 end,
                 "rwc"
             )
@@ -436,7 +445,7 @@ end
 ---@param cutoff number | nil
 ---@return boolean ok
 ---@return ReadingSessionProgress | nil progress
-function GrimmoryLocalRepository:getReadingProgress(book_id, cutoff)
+function GrimmoryLocalRepository:getReadingProgress(book_id, cutoff, pending_only)
     local ok, result = with_database(
         self.database_path,
         function(conn)
@@ -449,29 +458,17 @@ function GrimmoryLocalRepository:getReadingProgress(book_id, cutoff)
                     book_event.created_at,
                     book_event.current_page,
                     book_event.page_count,
-                    book_event.xpointer
-                FROM (
-                    SELECT
-                        s.book_id,
-                        MAX(e.id) AS event_id
-                    FROM book_event e
-                    JOIN book_session s ON s.id = e.session_id
-                    WHERE
-                        e.created_at < ?
-                    GROUP BY s.book_id
-                ) AS last_event
-                JOIN book_event ON last_event.event_id = book_event.id
-                JOIN book_session ON book_event.session_id = book_session.id
-                JOIN book ON book_session.book_id = book.id
-                WHERE
-                    book.id = ?
+                    book_event.xpointer,
+                    book_event.id
+                FROM book
+                JOIN book_session ON book_session.book_id = book.id
+                JOIN book_event ON book_event.session_id = book_session.id
+                WHERE book.id = ? AND book_event.created_at < ?
+                  AND (? = 0 OR book_event.id = (SELECT event_id FROM pending_progress WHERE book_id = ?))
+                ORDER BY book_event.id DESC LIMIT 1
             ]])
 
-            if cutoff == nil then
-                cutoff = os.time()
-            end
-
-            stmt:bind(cutoff, book_id)
+            stmt:bind(book_id, cutoff or os.time() + 1, pending_only and 1 or 0, book_id)
 
             local row = stmt:step()
             stmt:close()
@@ -497,7 +494,8 @@ function GrimmoryLocalRepository:getReadingProgress(book_id, cutoff)
                 end_time = end_time,
                 end_page = end_page,
                 end_progress = end_progress,
-                end_xpointer = row[7]
+                end_xpointer = row[7],
+                event_id = tonumber(row[8])
             }
         end
     )
@@ -751,6 +749,19 @@ function GrimmoryLocalRepository:getBookSyncTimestamp(book_id, sync_type)
     return true, timestamp
 end
 
+function GrimmoryLocalRepository:acknowledgeProgress(book_id, event_id)
+    local ok, message = with_database(self.database_path, function(conn)
+        local stmt = conn:prepare([[
+            UPDATE progress_cursor SET uploaded_id = MAX(uploaded_id, ?) WHERE book_id = ?
+        ]])
+        stmt:bind(event_id, book_id)
+        stmt:step()
+        stmt:close()
+    end, "rw")
+    if not ok then logger:err("Could not acknowledge progress", book_id, message) end
+    return ok
+end
+
 ---@param with_sessions boolean
 ---@param with_progress boolean
 ---@return number[] book_ids
@@ -762,32 +773,15 @@ function GrimmoryLocalRepository:getBooksPendingSync(
         self.database_path,
         function(conn)
             local stmt = conn:prepare([[
-                SELECT
-                    book.id
-                FROM book
+                SELECT book.id FROM book
                 JOIN book_session ON book.id = book_session.book_id
                 JOIN book_event ON book_session.id = book_event.session_id
                 LEFT JOIN book_sync_status AS sync_sessions
                     ON book.id = sync_sessions.book_id AND sync_sessions.sync_type = 'sessions'
-                LEFT JOIN book_sync_status AS sync_progress
-                    ON book.id = sync_progress.book_id AND sync_progress.sync_type = 'progress'
-                WHERE
-                    grimmory_id IS NOT NULL
-                    AND
-                    (
-                        (
-                            ? = 1
-                            AND
-                            book_event.created_at > COALESCE(sync_sessions.last_synced_at, 0)
-                        )
-                        OR
-                        (
-                            ? = 1
-                            AND
-                            book_event.created_at > COALESCE(sync_progress.last_synced_at, 0)
-                        )
-                    )
-                GROUP BY book.id
+                WHERE ? = 1 AND grimmory_id IS NOT NULL
+                  AND book_event.created_at > COALESCE(sync_sessions.last_synced_at, 0)
+                UNION
+                SELECT book_id FROM pending_progress WHERE ? = 1
             ]])
 
             stmt:bind(with_sessions and 1 or 0, with_progress and 1 or 0)

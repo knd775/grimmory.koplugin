@@ -118,6 +118,7 @@ function ReadingRecorder:onSessionStart()
 
     self.session_id = new_session_id
     self.session_book_path = book_path
+    self.last_page = self:getOpenBookCurrentPage()
 
     self:emitSessionEvent(self.session_id, "session-start")
 end
@@ -138,24 +139,22 @@ function ReadingRecorder:onPageUpdate()
     -- If the session is active and the book path has changed we
     -- somehow missed the end session event
     local book_path = self:getOpenBookPath()
+    if not book_path then return end
     if self.session_id and book_path ~= self.session_book_path then
         self:onSessionEnd()
     end
 
+    self:onSessionStart()
     local current_page = self:getOpenBookCurrentPage()
-    if current_page == self.last_page then
+    if not self.session_id or current_page == self.last_page then
         -- In some cases we get duplicate page update events
         -- This filters them out.
         return
     end
 
-    -- Kick the session start in case it needs to be started
-    self:onSessionStart()
-
     self.last_page = current_page
-
-
     self:emitSessionEvent(self.session_id, "page")
+    return true
 end
 
 function ReadingRecorder:onSessionEnd()
