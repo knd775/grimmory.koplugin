@@ -86,7 +86,8 @@ function DialogManager:showConnectionSettings()
 
                     if self.settings.data.paired then
                         local connected = self.api:getServerVersion()
-                        return self:toast(connected and "Paired session connected." or "Session unavailable. Retry or pair again.")
+                        return self:toast(connected and "Paired session connected."
+                            or "Session unavailable. Retry or pair again.")
                     end
                     local ok, version = self.api:testConnection(
                         fields[1],

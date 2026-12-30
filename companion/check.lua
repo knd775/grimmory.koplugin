@@ -18,12 +18,13 @@ package.loaded["grimmory/plugin_metadata"]={}
 package.loaded.gettext=noop
 for _,m in ipairs({"ltn12","ssl.https","socket.http"}) do package.loaded[m]={} end
 local sha=require("ffi/sha2")
-local settings={data={password="old"},getBaseUri=function() return "https://books.example.org" end,write=function() return true end}
+local settings={data={password="old"},
+    getBaseUri=function() return "https://books.example.org" end,write=function() return true end}
 local api=require("grimmory/grimmory_api"):new{settings=settings}
 local dialog={api=api,settings=settings,toast=function(_,m) message=m end}
 local challenge, nonce
 local count=0
-local function raw(_,method,url,data,headers)
+local function raw(_,_,url,data,headers)
     if url:match("/state$") then return true,200,{state=string.rep("s",43)} end
     if url:match("/start$") then
         challenge,nonce=data.challenge,data.nonce
@@ -37,7 +38,8 @@ local function raw(_,method,url,data,headers)
         return true,200,{code="grant"}
     end
     if url:match("/callback$") then
-        local hash=sha.bin_to_base64(sha.hex_to_bin(sha.sha256(data.codeVerifier))):gsub("%+","-"):gsub("/","_"):gsub("=+$","")
+        local hash=sha.bin_to_base64(sha.hex_to_bin(sha.sha256(data.codeVerifier)))
+            :gsub("%+","-"):gsub("/","_"):gsub("=+$","")
         assert(hash==challenge and data.nonce==nonce and data.code=="grant")
         assert(data.redirectUri==settings:getBaseUri().."/pair/oauth2-callback")
         return true,200,{accessToken="old",refreshToken="rotate",expires=1}
