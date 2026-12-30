@@ -273,7 +273,14 @@ function GrimmoryMenu:getTopMenu()
         },
         {
             text = _("Pair with QR code"),
-            callback = function() require("grimmory/pair").open(self.dialog_manager) end,
+            callback = function()
+                local ok, pair = pcall(require, "grimmory/pair")
+                if not ok then
+                    logger:warn("Could not load QR pairing: " .. tostring(pair))
+                    return self.dialog_manager:toast("Could not load QR pairing. Check crash.log.")
+                end
+                pair.open(self.dialog_manager)
+            end,
         },
         {
             text = _("Forget QR session"),

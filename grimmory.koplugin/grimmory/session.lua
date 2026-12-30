@@ -2,7 +2,7 @@
 local ffi = require("ffi")
 ffi.cdef[[int chmod(const char *path, unsigned int mode);]]
 local json = require("json")
-local lfs = require("lfs")
+local lfs = require("libs/libkoreader-lfs")
 local path = require("datastorage"):getSettingsDir() .. "/grimmory-session.json"
 local Session = {}
 

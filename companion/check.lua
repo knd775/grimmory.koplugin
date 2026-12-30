@@ -1,4 +1,8 @@
 -- Run from grimmory.koplugin with a disposable settings directory in arg[1].
+-- Mirror KOReader: plain lfs is not available to plugins on the device.
+package.loaded["libs/libkoreader-lfs"] = require("lfs")
+package.loaded.lfs = nil
+package.preload.lfs = function() error("Use the KOReader module name") end
 local json = require("dkjson")
 package.loaded.json = json
 package.loaded.datastorage = {getSettingsDir=function() return assert(arg[1]) end}
