@@ -43,7 +43,6 @@ export async function discover(env, request = fetch) {
 
 export function companion(env, now = Date.now, request = fetch) {
   const books = origin(env.BOOKS_ORIGIN);
-  const shelfmark = env.SHELFMARK_ORIGIN && origin(env.SHELFMARK_ORIGIN);
   let provider;
   const sessions = new Map();
   const sweep = () => {
@@ -61,25 +60,13 @@ export function companion(env, now = Date.now, request = fetch) {
       h1{font-size:1.6rem}input,button{display:block;box-sizing:border-box;width:100%;padding:.7rem;font:inherit;margin:.6rem 0;border:1px solid #aaa;border-radius:6px}
       button{background:#222;color:white}input{letter-spacing:.35rem;text-align:center;font-size:1.5rem}</style>
       <main><h1>${title}</h1>${body}</main></html>`);
-    const authorize = s => {
-        s.browser = token();
-        const target = new URL(s.config.endpoint);
-        const params = {client_id:s.config.client,response_type:'code',scope:s.config.scope,
-          redirect_uri:books+'/pair/oauth2-callback',state:s.state,nonce:s.nonce,code_challenge:s.challenge,code_challenge_method:'S256'};
-        for (const [key,value] of Object.entries(params)) target.searchParams.set(key,value);
-        return res.writeHead(303,{Location:target.href,
-          'Set-Cookie':'__Host-pair='+s.browser+'; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=240'}).end();
-    };
-    const expired = () => page(410,'Sign-in expired','Start again from the app where you requested access.');
+    const expired = () => page(410,'Pairing expired','Start a new pairing on your reader.');
     try {
       sweep();
       const {pathname, searchParams: q} = new URL(req.url, books);
       const route = req.method + ' ' + pathname;
       if (route === 'GET /pair/health') return json(200,{ok:true});
-      const webStart = route === 'POST /pair/shelfmark' && shelfmark;
-      if (req.method === 'POST' && (webStart ? req.headers.origin !== shelfmark : req.headers.origin && req.headers.origin !== books)) {
-        return page(403,'Sign-in blocked','Open the sign-in page again from the app that requested access.');
-      }
+      if (req.headers.origin && req.headers.origin !== books) return page(403,'Sign-in blocked','Scan the code again in your browser.');
       let body = '';
       if (req.method === 'POST') {
         req.setEncoding('utf8');
@@ -87,27 +74,6 @@ export function companion(env, now = Date.now, request = fetch) {
           body += chunk;
           if (body.length > 4096) return json(413,{});
         }
-      }
-      if (webStart) {
-        const form = new URLSearchParams(body);
-        const [state, nonce, challenge] = ['state','nonce','challenge'].map(key => form.get(key));
-        if (![state,nonce,challenge].every(valid)) return page(400,'Invalid sign-in','Start again in Shelfmark.');
-        provider ||= discover(env, request).catch(() => { provider = undefined; });
-        const config = await provider;
-        if (!config) return page(503,'Grimmory sign-in unavailable','Check the OIDC configuration and retry from Shelfmark.');
-        if (sessions.size >= 128 || [...sessions.values()].some(s => s.state === state)) {
-          return page(409,'Sign-in unavailable','Start a new sign-in in Shelfmark.');
-        }
-        const s = {config,state,nonce,challenge,web:true,until:now()+lifetime};
-        sessions.set(token(),s);
-        return authorize(s);
-      }
-      if (route === 'POST /pair/shelfmark/exchange' && shelfmark) {
-        const {ticket,state} = JSON.parse(body);
-        const s = valid(ticket) && sessions.get(ticket);
-        if (!s?.web || !s.code || s.state !== state) return json(410,{error:'Expired Shelfmark sign-in'});
-        sessions.delete(ticket);
-        return json(200,{code:s.code});
       }
       if (route === 'POST /pair/start' || route === 'POST /pair/poll') {
         if (!req.headers['content-type']?.startsWith('application/json')) return json(415,{});
@@ -134,7 +100,7 @@ export function companion(env, now = Date.now, request = fetch) {
       }
       if (route === 'GET /pair/scan') {
         const id = q.get('id'), s = sessions.get(id);
-        if (!s || s.web || s.browser) return expired();
+        if (!s || s.browser) return expired();
         res.setHeader('Referrer-Policy','same-origin');
         return page(200,'Connect your KOReader',`<p>Only continue if you started this on your own reader. It will have access to your Grimmory account.</p>
           <form method="post" action="/pair/approve"><input type="hidden" name="id" value="${id}">
@@ -144,30 +110,24 @@ export function companion(env, now = Date.now, request = fetch) {
       if (route === 'POST /pair/approve') {
         if (req.headers.origin !== books) return page(403,'Sign-in blocked','Scan the code again in your browser.');
         const form = new URLSearchParams(body), id = form.get('id'), s = sessions.get(id);
-        if (!s || s.web || s.browser) return expired();
+        if (!s || s.browser) return expired();
         if (form.get('pin') !== s.pin) {
           if (++s.tries >= 5) sessions.delete(id);
           return page(403,'Incorrect code','Scan again and enter the code displayed on your reader.');
         }
-        return authorize(s);
+        s.browser = token();
+        const target = new URL(s.config.endpoint);
+        const params = {client_id:s.config.client,response_type:'code',scope:s.config.scope,
+          redirect_uri:books+'/pair/oauth2-callback',state:s.state,nonce:s.nonce,code_challenge:s.challenge,code_challenge_method:'S256'};
+        for (const [key,value] of Object.entries(params)) target.searchParams.set(key,value);
+        return res.writeHead(303,{Location:target.href,
+          'Set-Cookie':'__Host-pair='+s.browser+'; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=240'}).end();
       }
       if (route === 'GET /pair/oauth2-callback') {
         const cookie = req.headers.cookie?.match(/(?:^|;\s*)__Host-pair=([\w-]{43})(?:;|$)/)?.[1];
         const match = [...sessions].find(([,s]) => cookie && s.browser === cookie && s.state === q.get('state'));
         if (!match || match[1].code) return expired();
         res.setHeader('Set-Cookie','__Host-pair=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0');
-        if (match[1].web) {
-          sessions.delete(match[0]);
-          const target = new URL('/api/grimmory/oauth2-callback', shelfmark);
-          if (q.get('code') && !q.has('error')) {
-            const ticket = token();
-            sessions.set(ticket,{web:true,state:match[1].state,code:q.get('code'),until:now()+45000});
-            target.searchParams.set('ticket',ticket);
-          } else {
-            target.searchParams.set('error','cancelled');
-          }
-          return res.writeHead(303,{Location:target.href}).end();
-        }
         if (!q.get('code') || q.has('error')) { sessions.delete(match[0]); return expired(); }
         match[1].code = q.get('code');
         match[1].until = Math.min(match[1].until, now()+45000);
@@ -175,7 +135,7 @@ export function companion(env, now = Date.now, request = fetch) {
       }
       if (route === 'GET /pair/done') return page(200,'Return to your reader','Check the pairing result on KOReader. You can close this tab.');
       json(404,{});
-    } catch { if (!res.headersSent) page(400,'Sign-in failed','Please start again from the app where you requested access.'); }
+    } catch { if (!res.headersSent) json(400,{}); }
   });
   const timer = setInterval(sweep, 10000).unref();
   server.on('close', () => clearInterval(timer));
