@@ -25,7 +25,7 @@ end
 
 function GithubAPI:request(method, uri, _, sink)
     -- LuaSec does not follow GitHub's asset redirects. Never write the redirect body to the ZIP.
-    for _attempt = 1, 4 do
+    for _ = 1, 4 do
         if not uri:match("^https://") then return false, 0, "Expected an HTTPS URL" end
         local chunks = {}
         local _, code, headers = https.request({
