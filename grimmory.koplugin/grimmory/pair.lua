@@ -56,13 +56,14 @@ local function start(dialog, base)
             code = response.code, codeVerifier = verifier, state = state.state, nonce = nonce,
             redirectUri = base .. "/pair/oauth2-callback",
         })
-        if not tokens or not Session.install(base, tokens) then
+        local installed, same = Session.install(base, tokens or {})
+        if not installed then
             return finish("Sign-in failed. Check OIDC and the callback URL, then retry.")
         end
         local settings = api.settings
+        if not (settings.data.paired and same) then settings.data.sync_annotations = false end
         settings.data.base_uri, settings.data.paired = base, true
         settings.data.username, settings.data.password = "", ""
-        settings.data.sync_annotations = false
         api.cached_access_token, api.cached_refresh_token = nil, nil
         if not settings:write() then return finish("Could not save settings. Pair again.") end
         finish("Paired with Grimmory. Restart KOReader before syncing.")

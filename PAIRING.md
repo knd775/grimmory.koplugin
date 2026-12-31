@@ -34,7 +34,9 @@ If you installed the first v0.1.0-qr build without the updater, replace it once 
 
 The relay holds pending sessions in RAM for four minutes. A one-time authorization code is available for at most 45 seconds after the phone callback. The reader holds the PKCE verifier and exchanges the code directly with Grimmory. Approve only a QR you started on your own device. Closing the QR stops polling. A cancelled session expires automatically.
 
-The plugin persists Grimmory access and rotating refresh tokens in settings/grimmory-session.json with mode 0600. This is a plaintext session with your account permissions. Keep it private. Forget QR session clears the local file. It does not revoke a remote session or erase historical settings backups. If you lose the device, revoke the session on the server. If a refresh expires or is interrupted, pair again. Pair only the same account on an existing library.
+The plugin persists Grimmory access and rotating refresh tokens in settings/grimmory-session.json with mode 0600. This is a plaintext session with your account permissions. Keep it private. Forget QR session clears the local file. It does not revoke a remote session or erase historical settings backups. If you lose the device, revoke the session on the server. If Grimmory rejects a refresh token, automatic refresh stops. Use **Pair with QR code** directly, then restart KOReader. Pairing again with the same server and account preserves your annotation setting. Forgetting the session first clears the account information needed to recognize it.
+
+A rate limit pauses refresh attempts across restarts for the server’s Retry-After delay in seconds, or 15 minutes by default. **Connection Settings → Test** shows the remaining wait. Temporary network failures keep the session available for a later retry. Pair only the same account on an existing library.
 
 For rollback, forget the session, restore the previous plugin and settings, remove the pairing service and remove only the additional OIDC redirect. Leave the book and database volumes intact.
 

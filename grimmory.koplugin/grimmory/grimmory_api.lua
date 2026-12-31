@@ -183,10 +183,10 @@ function GrimmoryAPI:refreshToken(refresh_token)
         refreshToken = refresh_token,
     }
 
-    local ok, _, body = self:rawRequest("POST", uri, credentials)
+    local ok, status, body, retry = self:rawRequest("POST", uri, credentials)
 
-    if not ok or not body then
-        return false, nil, nil, 0
+    if not ok or type(body) ~= "table" then
+        return false, nil, nil, 0, status, retry
     end
 
     local access_token = from_json_string(body["accessToken"])
@@ -274,7 +274,7 @@ function GrimmoryAPI:rawRequest(method, uri, data, headers, sink)
         end
         if not ca then return false, 0, "Missing TLS certificate bundle" end
     end
-    local _, code, _ = client.request({
+    local _, code, response_headers = client.request({
         redirect = false, cafile = ca, verify = ca and "peer" or nil,
         url = uri,
         method = method,
@@ -316,7 +316,8 @@ function GrimmoryAPI:rawRequest(method, uri, data, headers, sink)
             end
         end
 
-        return false, code, response
+        local retry = type(response_headers) == "table" and tonumber(response_headers["retry-after"])
+        return false, code, response, retry
     end
 
     return true, code, response

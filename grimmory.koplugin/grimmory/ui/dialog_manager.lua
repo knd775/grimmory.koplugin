@@ -87,7 +87,8 @@ function DialogManager:showConnectionSettings()
                     if self.settings.data.paired then
                         local connected = self.api:getServerVersion()
                         return self:toast(connected and "Paired session connected."
-                            or "Session unavailable. Retry or pair again.")
+                            or require("grimmory/session").message(self.api)
+                            or "Could not reach Grimmory. Retry later.", 6)
                     end
                     local ok, version = self.api:testConnection(
                         fields[1],

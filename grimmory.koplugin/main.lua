@@ -415,6 +415,14 @@ function Grimmory:onGrimmorySync(verbose, book_path, refresh_book)
             return
         end
 
+        if self.settings.data.paired then
+            local message = require("grimmory/session").message(self.api)
+            if message then
+                if verbose then self.dialog_manager:toast(message, 6) end
+                return
+            end
+        end
+
         -- Run in the foreground, as something with background tasks and
         -- network management causes Android devices to SIGABRT.
         if not self:isWifiConnected() then
@@ -556,6 +564,13 @@ function Grimmory:onGrimmorySync(verbose, book_path, refresh_book)
             pcall(close_callback)
         end
 
+        -- The worker may have updated the shared session after a partial sync.
+        local problem = verbose and not terminated_early and self.settings.data.paired
+            and require("grimmory/session").message(self.api)
+        if problem then
+            self.dialog_manager:toast(problem, 6)
+            return
+        end
         if not ok then
             if terminated_early then
                 logger:info("Sync was interrupted by user")
