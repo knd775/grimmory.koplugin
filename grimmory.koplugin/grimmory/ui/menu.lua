@@ -308,8 +308,9 @@ function GrimmoryMenu:getTopMenu()
             callback = function()
                 if require("grimmory/session").clear() then
                     self.settings.data.paired = nil
-                    self.settings:write()
-                    self.dialog_manager:toast("Local session removed. Restart KOReader.")
+                    local saved = self.settings:write()
+                    UIManager:broadcastEvent(Event:new("GrimmorySessionChanged", self.settings))
+                    self.dialog_manager:toast(saved and "Local session removed." or "Could not save settings.")
                 end
             end,
         },

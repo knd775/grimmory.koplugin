@@ -170,6 +170,12 @@ function GrimmoryAPI:init()
 
 end
 
+function GrimmoryAPI:clearCredentials()
+    self.cached_token_expiry = nil
+    self.cached_refresh_token = nil
+    self.cached_access_token = nil
+end
+
 function GrimmoryAPI:getUri(path)
     local base_uri = self.settings:getBaseUri():gsub("/+$", "")
 
@@ -390,9 +396,7 @@ function GrimmoryAPI:request(method, path, data, headers, sink)
 
     if code == 401 then
         logger:warn("Token expired or was otherwise invalid")
-        self.cached_token_expiry = nil
-        self.cached_refresh_token = nil
-        self.cached_access_token = nil
+        self:clearCredentials()
     end
 
 

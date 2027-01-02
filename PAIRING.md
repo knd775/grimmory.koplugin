@@ -13,7 +13,7 @@ Pair KOReader with Grimmory using your phone and Grimmory's existing OpenID Conn
 
 1. Back up existing KOReader settings, books and sidecars. Exit KOReader. If installed, move the old grimmory.koplugin folder outside the plugins directory. Unzip the plugin archive into KOReader's plugins directory so the file is plugins/grimmory.koplugin/main.lua. Restart KOReader.
 2. Open Tools → Grimmory → Connection Settings. Enter `https://books.example.org`, leave username and password empty, and tap **Apply**. Skip the password test.
-3. Choose **Pair with QR code**. Scan the QR on your phone, enter the six digits shown above the QR code, and sign in through your provider. Keep the reader awake on Wi-Fi with the QR visible. Wait for KOReader to confirm success. Restart KOReader and use Connection Settings → Test to verify the persisted login.
+3. Choose **Pair with QR code**. Scan the QR on your phone, enter the six digits shown above the QR code, and sign in through your provider. Keep the reader awake on Wi-Fi with the QR visible. Wait for KOReader to confirm success. Use **Sync Everything Now** immediately, or verify the login with **Connection Settings → Test**.
 4. Start with one test book. Avoid simultaneous offline progress edits.
 
 ## EPUB annotations
@@ -34,7 +34,7 @@ If you installed the first v0.1.0-qr build without the updater, replace it once 
 
 The relay holds pending sessions in RAM for four minutes. A one-time authorization code is available for at most 45 seconds after the phone callback. The reader holds the PKCE verifier and exchanges the code directly with Grimmory. Approve only a QR you started on your own device. Closing the QR stops polling. A cancelled session expires automatically.
 
-The plugin persists Grimmory access and rotating refresh tokens in settings/grimmory-session.json with mode 0600. This is a plaintext session with your account permissions. Keep it private. Forget QR session clears the local file. It does not revoke a remote session or erase historical settings backups. If you lose the device, revoke the session on the server. If Grimmory rejects a refresh token, automatic refresh stops. Use **Pair with QR code** directly, then restart KOReader. Pairing again with the same server and account preserves your annotation setting. Forgetting the session first clears the account information needed to recognize it.
+The plugin persists Grimmory access and rotating refresh tokens in settings/grimmory-session.json with mode 0600. This is a plaintext session with your account permissions. Keep it private. Forget QR session clears the local file. It does not revoke a remote session or erase historical settings backups. If you lose the device, revoke the session on the server. If Grimmory rejects a refresh token, automatic refresh stops. Use **Pair with QR code** directly. You can sync as soon as pairing succeeds. Pairing again with the same server and account preserves your annotation setting. Forgetting the session first clears the account information needed to recognize it.
 
 A rate limit pauses refresh attempts across restarts for the server’s Retry-After delay in seconds, or 15 minutes by default. **Connection Settings → Test** shows the remaining wait. Temporary network failures keep the session available for a later retry. Pair only the same account on an existing library.
 

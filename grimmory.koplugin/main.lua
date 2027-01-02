@@ -295,6 +295,17 @@ function Grimmory:onAnnotationsModified(annotation_info)
     end
 end
 
+function Grimmory:onGrimmorySessionChanged(source)
+    self.api:clearCredentials()
+    self.reading_progress_manager:clearCredentials()
+    -- Reader and file manager have independent settings, but share the timers.
+    if self.settings ~= source then
+        self.settings:init()
+        return
+    end
+    self:onGrimmorySettingsChanged()
+end
+
 function Grimmory:onGrimmorySettingsChanged()
     logger:dbg("Settings Changed")
 

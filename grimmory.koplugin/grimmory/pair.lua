@@ -1,6 +1,7 @@
 local sha = require("ffi/sha2")
 local Session = require("grimmory/session")
 local UI = require("ui/uimanager")
+local Event = require("ui/event")
 local QR = require("grimmory/ui/pairing_code")
 local Network = require("ui/network/manager")
 local socketutil = require("socketutil")
@@ -64,9 +65,9 @@ local function start(dialog, base)
         if not (settings.data.paired and same) then settings.data.sync_annotations = false end
         settings.data.base_uri, settings.data.paired = base, true
         settings.data.username, settings.data.password = "", ""
-        api.cached_access_token, api.cached_refresh_token = nil, nil
         if not settings:write() then return finish("Could not save settings. Pair again.") end
-        finish("Paired with Grimmory. Restart KOReader before syncing.")
+        UI:broadcastEvent(Event:new("GrimmorySessionChanged", settings))
+        finish("Paired with Grimmory. Ready to sync.")
     end
     qr = QR:new{
         pin = session.pin,

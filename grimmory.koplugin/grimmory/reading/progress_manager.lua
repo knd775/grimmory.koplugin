@@ -89,6 +89,11 @@ function ReadingProgressManager:getLocalProgressForBook(book_path)
     end
 end
 
+function ReadingProgressManager:clearCredentials()
+    self.koreader_auth_id = nil
+    self.koreader_auth_secret_md5 = nil
+end
+
 ---@private
 ---@return string | nil koreader_auth_id
 ---@return string | nil koreader_auth_secret_md5
@@ -154,8 +159,7 @@ function ReadingProgressManager:pushRemoteProgress(progress)
     )
 
     if not ok then
-        self.koreader_auth_id = nil
-        self.koreader_auth_secret_md5 = nil
+        self:clearCredentials()
     end
 
     return ok, result
@@ -184,8 +188,7 @@ function ReadingProgressManager:getRemoteProgressForBook(book_path)
     )
 
     if not ok or type(progress) == "string" then
-        self.koreader_auth_id = nil
-        self.koreader_auth_secret_md5 = nil
+        self:clearCredentials()
 
         logger:err("Failed to get progress")
         return nil, nil, nil

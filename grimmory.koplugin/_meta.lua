@@ -3,6 +3,6 @@ return {
     name = "grimmory",
     fullname = _("Grimmory Sync"),
     description = _([[Synchronize reading info with Grimmory.]]),
-    version = "0.1.5-qr",
+    version = "0.1.6-qr",
     repository = "knd775/grimmory.koplugin"
 }
